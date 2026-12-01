@@ -106,3 +106,49 @@ def run_full_pipeline(target_range: str, ai_decide_url: str) -> dict:
             "steps": steps_log,
             "error": str(e),
         }
+
+def run_recon_pipeline(target_range: str) -> dict:
+    """Phase A — recon/assessment بس. Enumerate→CVE→AI→rank، ويقف قبل أي تنفيذ."""
+    session_id = create_scan_session(target_range)
+    logger.info(f"=== Recon pipeline started: session {session_id}, target {target_range} ===")
+
+    try:
+        enum_res = requests.post(
+            f"{KALI_AGENT_URL}/enumerate",
+            json={"host_range": target_range},
+            timeout=backend_timeout_for(target_range)
+        )
+        enum_res.raise_for_status()
+        enum_data = enum_res.json()
+
+        from pentest_engine.cve_lookup import enrich_with_cves
+        enriched = enrich_with_cves(enum_data["results"])
+
+        from ai_service.decision_engine import assess_all
+        assessments = assess_all(enriched)
+
+        from pentest_engine.ranking_engine import rank_assessments
+        ranked_result = rank_assessments(assessments)
+        ranked = ranked_result["ranked"]
+        unscored = ranked_result["unscored"]
+
+        save_findings(session_id, ranked)
+        update_session_status(session_id, "recon_complete")
+
+        logger.info(f"=== Recon completed: session {session_id}, {len(ranked)} findings (NO execution) ===")
+
+        return {
+            "session_id": session_id,
+            "status": "recon_complete",
+            "total_findings": len(ranked),
+            "ranked": ranked,
+            "unscored": unscored,
+        }
+    except Exception as e:
+        update_session_status(session_id, "failed")
+        logger.error(f"Recon pipeline failed for session {session_id}: {e}")
+        return {
+            "session_id": session_id,
+            "status": "failed",
+            "error": str(e),
+        }

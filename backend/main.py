@@ -8,7 +8,8 @@ from pentest_engine.cve_lookup import enrich_with_cves
 from fastapi.responses import HTMLResponse
 from backend.report_generator import generate_html_report
 from fastapi.middleware.cors import CORSMiddleware
-from backend.orchestrator import run_full_pipeline
+from backend.orchestrator import run_full_pipeline, run_recon_pipeline
+from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT
 
 
 from backend.database import (
@@ -17,8 +18,6 @@ from backend.database import (
     get_session_findings, get_session_executions, get_all_sessions
 )
 
-
-app = FastAPI(title="Pentivo API")
 
 app = FastAPI(title="Pentivo API")
 
@@ -32,7 +31,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from backend.config import KALI_AGENT_URL, backend_timeout_for
 
 class ScanRequest(BaseModel):
     target_range: str
@@ -220,7 +218,7 @@ def analyze_result(request: AnalyzeResultRequest):
         response = requests.post(
             f"{KALI_AGENT_URL}/analyze_result",
             json={"execution_result": request.execution_result},
-            timeout=backend_timeout_for(request.host_range)     
+            timeout=120     
                )
         response.raise_for_status()
         return response.json()
@@ -249,7 +247,72 @@ def next_action(request: NextActionRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Decision loop error: {e}")
 
+class ReconRequest(BaseModel):
+    target_range: str
 
+
+@app.post("/recon")
+def recon(request: ReconRequest):
+    """Phase A: recon كامل، يقف قبل أي تنفيذ. يرجّع الشجرة المرتبة."""
+    return run_recon_pipeline(request.target_range)
+
+
+class ExploitRequest(BaseModel):
+    session_id: int
+    target: str
+    exploit_info: dict
+    cve_id: str
+    ranked: list
+    current_index: int
+
+
+@app.post("/exploit")
+def exploit(request: ExploitRequest):
+    """Phase B: تنفيذ ثغرة واحدة اخترتها انت على هدف واحد، تحليل، وتوصية بالخطوة الجاية."""
+    if not request.exploit_info:
+        raise HTTPException(status_code=400, detail="exploit_info is required.")
+    try:
+        exec_res = requests.post(
+            f"{KALI_AGENT_URL}/execute",
+            json={"target": request.target, "exploit_info": request.exploit_info},
+            timeout=EXECUTION_TIMEOUT
+        )
+        exec_res.raise_for_status()
+        execution_result = exec_res.json()
+
+        analysis_res = requests.post(
+            f"{KALI_AGENT_URL}/analyze_result",
+            json={"execution_result": execution_result},
+            timeout=120
+        )
+        analysis_res.raise_for_status()
+        analysis = analysis_res.json()
+
+        save_execution(
+            request.session_id,
+            request.target,
+            request.cve_id,
+            request.exploit_info.get("module"),
+            execution_result,
+            analysis,
+        )
+
+        next_action = decide_next_action(analysis, request.ranked, request.current_index)
+
+        return {
+            "execution_result": execution_result,
+            "analysis": analysis,
+            "next_action": next_action,
+        }
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Execution timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+    
 @app.get("/sessions")
 def list_sessions():
     return {"sessions": get_all_sessions()}
