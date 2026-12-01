@@ -100,6 +100,7 @@ function buildTree() {
                     <span class="cve">${v.cve_id || ""}</span>
                     <span class="badge ${sevClass(v.ai_severity || v.severity)}">${v.ai_severity || v.severity || "?"}</span>
                     <span class="badge ease">${v.exploitability_estimate || "?"}</span>
+                    ${v.mitre ? '<span class="badge mitre">' + v.mitre.id + '</span>' : ""}
                     ${ready}
                     <span class="prio">${v.priority_score != null ? v.priority_score : "?"}</span></div>`;
             });
@@ -132,20 +133,12 @@ function renderDecision(host) {
     const vulns = hostVulns(host);
     const pane = document.getElementById("decision");
     if (!vulns.length) { pane.innerHTML = '<p class="muted">مفيش ثغرات للجهاز ده.</p>'; return; }
-    const reco = vulns.find(v => v.ready_to_execute && v.exploit_info);
+
+    const ready = vulns.filter(v => v.ready_to_execute && v.exploit_info);
+
     let html = `<div class="sel-host">القرار — ${host}</div>`;
-    if (reco) {
-        html += `<div class="reco">
-            <div class="reco-label">🧠 الـ AI بيرشّح تبدأ بـ</div>
-            <div class="reco-cve">${reco.cve_id} · ${esc(reco.product)}</div>
-            <div class="reco-mod">${esc(reco.exploit_info.module)}</div>
-            <div class="reco-reason">${esc(reco.reasoning)}</div>
-            <button class="exploit-btn" onclick="exploitVuln(${reco._idx})">⚡ Exploit دي</button></div>`;
-    } else if (state.readonly) {
-        html += `<p class="muted">الـ session ده قراءة فقط. شغّل <b>Run Recon</b> من جديد عشان تنفّذ.</p>`;
-    } else {
-        html += `<p class="muted">مفيش ثغرة قابلة للتنفيذ (مفيش module مربوط) للجهاز ده.</p>`;
-    }
+    html += `<div id="reco-box" class="reco"><div class="reco-label">🧠 الـ AI بيختار أنسب ثغرة...</div></div>`;
+
     html += `<div class="choices-label">كل ثغرات الجهاز (اختار بنفسك):</div>`;
     vulns.forEach(v => {
         const canExploit = v.ready_to_execute && v.exploit_info && !state.readonly;
@@ -158,6 +151,40 @@ function renderDecision(host) {
     });
     html += `<div id="result-log"></div>`;
     pane.innerHTML = html;
+
+    if (ready.length && !state.readonly) {
+        getAIRecommendation(host, ready);
+    } else {
+        document.getElementById("reco-box").innerHTML =
+            state.readonly
+              ? '<span class="muted">قراءة فقط — شغّل Run Recon من جديد عشان تنفّذ.</span>'
+              : '<span class="muted">مفيش ثغرة قابلة للتنفيذ للجهاز ده.</span>';
+    }
+}
+
+async function getAIRecommendation(host, candidates) {
+    const box = document.getElementById("reco-box");
+    let chosen = candidates[0];
+    let reason = "الأعلى أولوية";
+    try {
+        const res = await fetch(`${API_BASE}/recommend`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ candidates: candidates }),
+        });
+        const data = await res.json();
+        const match = candidates.find(c => c.cve_id === data.chosen_cve);
+        if (match) { chosen = match; reason = data.reason || reason; }
+    } catch (e) {
+        // لو فشل الاتصال نسيب الأعلى أولوية
+    }
+    box.innerHTML = `
+        <div class="reco-label">🧠 الـ AI اختار يبدأ بـ</div>
+        <div class="reco-cve">${chosen.cve_id} · ${esc(chosen.product)}</div>
+        <div class="reco-mod">${esc(chosen.exploit_info.module)}</div>
+        <div class="reco-reason">${esc(reason)}</div>
+        ${chosen.confidence != null ? '<div class="reco-reason">ثقة الـ AI: ' + Math.round(chosen.confidence * 100) + '%</div>' : ''}
+        <button class="exploit-btn" onclick="exploitVuln(${chosen._idx})">⚡ Exploit دي</button>`;
 }
 
 // ---------- Exploit ----------
@@ -247,7 +274,7 @@ function updateGraphAfterExploit(item, data) {
         const color = a.is_root ? "#FCBF49" : "#F77F00";
         gNodes.update({ id: hostId, color: { background: "#3b1f1f", border: color }, borderWidth: 4, label: item.host + (a.is_root ? "\n[ROOT]" : "\n[shell]") });
         if (!gNodes.get(vulnId)) {
-            gNodes.add({ id: vulnId, label: item.cve_id, shape: "dot", size: 16, color: color, font: { color: "#fff", size: 11 } });
+            gNodes.add({ id: vulnId, label: item.cve_id + (item.mitre ? "\n" + item.mitre.id : ""), shape: "dot", size: 16, color: color, font: { color: "#fff", size: 11 } });
             gEdges.add({ from: hostId, to: vulnId, color: color });
         }
     } else if (a.status === "completed_no_session") {

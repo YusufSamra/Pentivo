@@ -29,3 +29,6 @@ def backend_timeout_for(target_range: str) -> int:
     """حساب timeout ديناميكي حسب عدد الأجهزة بدل رقم ثابت."""
     host_count = len([t for t in target_range.split(",") if t.strip()])
     return (PER_HOST_SCAN_TIMEOUT * max(host_count, 1)) + TIMEOUT_BUFFER
+
+
+SCAN_PORTS = os.getenv("SCAN_PORTS", "1-1000,1524,2049,2121,3632,5900,6000,6667,8009,8180,8787")

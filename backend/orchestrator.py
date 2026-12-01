@@ -54,7 +54,7 @@ def run_full_pipeline(target_range: str, ai_decide_url: str) -> dict:
             steps_log.append(f"Executing {target_item['cve_id']} on {target_item['host']}...")
             exec_res = requests.post(
                 f"{KALI_AGENT_URL}/execute",
-                json={"target": target_item["host"], "exploit_info": target_item["exploit_info"]},
+                json={"target": target_item["host"], "cve_id": target_item["cve_id"]},
                 timeout=120
             )
             exec_res.raise_for_status()
@@ -113,10 +113,33 @@ def run_recon_pipeline(target_range: str) -> dict:
     logger.info(f"=== Recon pipeline started: session {session_id}, target {target_range} ===")
 
     try:
+        scan_target = target_range
+        if "/" in target_range:
+            logger.info(f"Network range given — discovering live hosts in {target_range}...")
+            disc_res = requests.post(
+                f"{KALI_AGENT_URL}/discover",
+                json={"target_range": target_range},
+                timeout=300
+            )
+            disc_res.raise_for_status()
+            hosts = disc_res.json().get("hosts_found", [])
+            if not hosts:
+                update_session_status(session_id, "completed")
+                return {
+                    "session_id": session_id,
+                    "status": "recon_complete",
+                    "total_findings": 0,
+                    "ranked": [],
+                    "unscored": [],
+                    "message": "No live hosts found in the range.",
+                }
+            scan_target = ",".join(hosts)
+            logger.info(f"Discovered {len(hosts)} live hosts: {scan_target}")
+
         enum_res = requests.post(
             f"{KALI_AGENT_URL}/enumerate",
-            json={"host_range": target_range},
-            timeout=backend_timeout_for(target_range)
+            json={"host_range": scan_target},
+            timeout=backend_timeout_for(scan_target)
         )
         enum_res.raise_for_status()
         enum_data = enum_res.json()

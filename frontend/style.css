@@ -68,3 +68,4 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .next { margin-top: 6px; color: #00C896; }
 .mono { font-family: monospace; font-size: 11px; color: #8B98A5; word-break: break-all; }
 .muted { color: #5B6B82; font-size: 13px; }
+.mitre { background: #5b21b6; color: #ddd6fe; }

@@ -1,8 +1,26 @@
 from datetime import datetime
+import html
+
+
+def _e(v):
+    return html.escape(str(v)) if v is not None else ""
+
 from backend.database import (
     get_all_sessions, get_session_findings, get_session_executions
 )
 
+REMEDIATION_MAP = {
+    "CVE-2011-2523": "Remove the backdoored vsftpd 2.3.4 and install a clean build (2.3.5+) from a trusted source; limit FTP exposure to trusted hosts.",
+    "CVE-2015-3306": "Upgrade ProFTPD to 1.3.5a+ and disable mod_copy if it is not needed; restrict FTP access to trusted networks.",
+    "CVE-2020-1938": "Upgrade Tomcat and set a secret on the AJP connector (secretRequired), or disable the AJP connector (port 8009) if it is unused.",
+}
+
+
+def _remediation(cve_id):
+    return REMEDIATION_MAP.get(
+        cve_id,
+        "Apply the latest vendor patch for this component and restrict network exposure to trusted hosts."
+    )
 
 def _severity_color(severity: str) -> str:
     colors = {
@@ -38,30 +56,31 @@ def generate_html_report(session_id: int) -> str:
         ready = "✓" if f.get("ready_to_execute") else "—"
         findings_rows += f"""
         <tr>
-            <td>{f.get('host', '')}</td>
-            <td>{f.get('port', '')}</td>
-            <td>{f.get('product', '')} {f.get('version', '') or ''}</td>
-            <td>{f.get('cve_id', '')}</td>
-            <td><span style="color:{color};font-weight:bold;">{f.get('severity', '')}</span></td>
-            <td>{f.get('cvss_score', '')}</td>
-            <td>{f.get('ai_severity', '')}</td>
-            <td>{f.get('priority_score', '')}</td>
+            <td>{_e(f.get('host'))}</td>
+            <td>{_e(f.get('port'))}</td>
+            <td>{_e(f.get('product'))} {_e(f.get('version'))}</td>
+            <td>{_e(f.get('cve_id'))}</td>
+            <td><span style="color:{color};font-weight:bold;">{_e(f.get('severity'))}</span></td>
+            <td>{_e(f.get('cvss_score'))}</td>
+            <td>{_e(f.get('ai_severity'))}</td>
+            <td>{_e(f.get('priority_score'))}</td>
             <td style="text-align:center;">{ready}</td>
+            <td style="font-size:12px;">{_e(_remediation(f.get('cve_id')))}</td>
         </tr>"""
 
     exec_rows = ""
     for e in executions:
         status_text = "Success" if e.get("success") else "Failed"
         status_color = "#2A9D8F" if e.get("success") else "#E63946"
-        root_text = "ROOT" if e.get("is_root") else (e.get("current_user") or "—")
+        root_text = "ROOT" if e.get("is_root") else _e(e.get("current_user") or "—")
         exec_rows += f"""
         <tr>
-            <td>{e.get('host', '')}</td>
-            <td>{e.get('cve_id', '')}</td>
-            <td style="font-family:monospace;font-size:12px;">{e.get('module', '')}</td>
+            <td>{_e(e.get('host'))}</td>
+            <td>{_e(e.get('cve_id'))}</td>
+            <td style="font-family:monospace;font-size:12px;">{_e(e.get('module'))}</td>
             <td><span style="color:{status_color};font-weight:bold;">{status_text}</span></td>
             <td>{root_text}</td>
-            <td>{e.get('executed_at', '')}</td>
+            <td>{_e(e.get('executed_at'))}</td>
         </tr>"""
 
     if not exec_rows:
@@ -95,8 +114,8 @@ def generate_html_report(session_id: int) -> str:
         <h1>Pentivo — Penetration Test Report</h1>
         <div class="meta">
             Session #{session_id} &nbsp;·&nbsp;
-            Target: {session.get('target_range', 'N/A')} &nbsp;·&nbsp;
-            Started: {session.get('started_at', 'N/A')} &nbsp;·&nbsp;
+            Target: {_e(session.get('target_range') or 'N/A')} &nbsp;·&nbsp;
+            Started: {_e(session.get('started_at') or 'N/A')} &nbsp;·&nbsp;
             Generated: {datetime.utcnow().isoformat()}
         </div>
 
@@ -114,7 +133,7 @@ def generate_html_report(session_id: int) -> str:
                 <tr>
                     <th>Host</th><th>Port</th><th>Service</th><th>CVE</th>
                     <th>Severity</th><th>CVSS</th><th>AI Severity</th>
-                    <th>Priority</th><th>Ready</th>
+                    <th>Priority</th><th>Ready</th><th>Remediation</th>
                 </tr>
             </thead>
             <tbody>{findings_rows}</tbody>

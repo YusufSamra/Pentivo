@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import requests
-from ai_service.decision_engine import assess_all
+from ai_service.decision_engine import assess_all, choose_action
 from pentest_engine.ranking_engine import rank_assessments
 from pentest_engine.decision_loop import decide_next_action
 from pentest_engine.cve_lookup import enrich_with_cves
@@ -26,7 +26,7 @@ init_db()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -190,7 +190,7 @@ def run(request: RunRequest):
             f"{KALI_AGENT_URL}/execute",
             json={
                 "target": target_item["host"],
-                "exploit_info": target_item["exploit_info"]
+                "cve_id": target_item["cve_id"]
             },
             timeout=120
         )
@@ -274,7 +274,7 @@ def exploit(request: ExploitRequest):
     try:
         exec_res = requests.post(
             f"{KALI_AGENT_URL}/execute",
-            json={"target": request.target, "exploit_info": request.exploit_info},
+            json={"target": request.target, "cve_id": request.cve_id},
             timeout=EXECUTION_TIMEOUT
         )
         exec_res.raise_for_status()
@@ -310,6 +310,18 @@ def exploit(request: ExploitRequest):
         raise HTTPException(status_code=504, detail="Execution timed out.")
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class RecommendRequest(BaseModel):
+    candidates: list
+
+
+@app.post("/recommend")
+def recommend(request: RecommendRequest):
+    try:
+        return choose_action(request.candidates)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"AI recommend error: {e}")
 
 
     
