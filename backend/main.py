@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 import requests
 from ai_service.decision_engine import assess_all, choose_action
@@ -348,7 +348,28 @@ def session_report(session_id: int):
 class FullRunRequest(BaseModel):
     target_range: str
 
+@app.get("/sessions/{session_id}/export")
+def export_session(session_id: int):
+    data = {
+        "session_id": session_id,
+        "findings": get_session_findings(session_id),
+        "executions": get_session_executions(session_id),
+    }
+    headers = {"Content-Disposition": f'attachment; filename="pentivo_session_{session_id}.json"'}
+    return JSONResponse(content=data, headers=headers)
 
 @app.post("/full_run")
 def full_run(request: FullRunRequest):
     return run_full_pipeline(request.target_range, ai_decide_url=None)
+
+
+@app.post("/kill")
+def kill():
+    try:
+        response = requests.post(f"{KALI_AGENT_URL}/kill", timeout=30)
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent error: {e}")

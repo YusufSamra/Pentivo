@@ -11,12 +11,15 @@
     <header>
         <h1>PENT<span class="accent">IVO</span> — Attack Dashboard</h1>
         <span id="session-label" class="muted">No active session</span>
+        <span class="mode-badge">🔒 Manual Approval Mode</span>
+        <button class="danger" onclick="killSwitch()">⛔ Kill Switch</button>
     </header>
 
     <div class="controls">
         <input type="text" id="target-input" placeholder="192.168.243.0/24" value="192.168.243.0/24">
         <button onclick="runRecon()">Run Recon</button>
         <button class="secondary" onclick="loadLatestSession()">Load Latest Session</button>
+        <button class="secondary" onclick="exportSession()">Export JSON</button>
     </div>
 
     <div class="status" id="status">Ready.</div>

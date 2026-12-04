@@ -289,3 +289,20 @@ function updateGraphAfterExploit(item, data) {
         }
     }
 }
+
+function exportSession() {
+    if (!state.sessionId) { setStatus("مفيش session — شغّل recon الأول."); return; }
+    window.open(`${API_BASE}/sessions/${state.sessionId}/export`, "_blank");
+}
+
+async function killSwitch() {
+    if (!confirm("توقف كل الجلسات النشطة؟")) return;
+    setStatus("بوقف كل الجلسات...");
+    try {
+        const res = await fetch(`${API_BASE}/kill`, { method: "POST" });
+        const data = await res.json();
+        setStatus("اتوقف " + (data.killed_sessions || []).length + " جلسة.");
+    } catch (e) {
+        setStatus("خطأ في الإيقاف: " + e.message);
+    }
+}

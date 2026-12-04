@@ -69,3 +69,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .mono { font-family: monospace; font-size: 11px; color: #8B98A5; word-break: break-all; }
 .muted { color: #5B6B82; font-size: 13px; }
 .mitre { background: #5b21b6; color: #ddd6fe; }
+button.danger { background: #E63946; color: #fff; }
+button.danger:hover { background: #b22a35; }
+.mode-badge { background: #0E8F6F; color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 12px; }
