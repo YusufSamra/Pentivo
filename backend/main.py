@@ -10,6 +10,7 @@ from backend.report_generator import generate_html_report
 from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_full_pipeline, run_recon_pipeline
 from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT
+from typing import Union
 
 
 from backend.database import (
@@ -312,6 +313,31 @@ def exploit(request: ExploitRequest):
         raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
 
 
+
+class BruteforceRequest(BaseModel):
+    target: str
+    service: str
+    port: int | None = None
+
+
+@app.post("/bruteforce")
+def bruteforce(request: BruteforceRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/bruteforce",
+            json={"target": request.target, "service": request.service, "port": request.port},
+            timeout=200
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Brute force timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
 class RecommendRequest(BaseModel):
     candidates: list
 
@@ -373,3 +399,26 @@ def kill():
         raise HTTPException(status_code=503, detail="Cannot reach Kali agent.")
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Kali agent error: {e}")
+
+
+class PostExploitRequest(BaseModel):
+    session_id: Union[int, str]
+    target: str = ""
+
+
+@app.post("/postexploit")
+def postexploit(request: PostExploitRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/postexploit",
+            json={"session_id": request.session_id, "target": request.target},
+            timeout=90,
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Post-exploitation timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
