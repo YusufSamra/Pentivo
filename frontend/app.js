@@ -110,6 +110,33 @@ function toggleAttempts() {
     if (d) d.classList.toggle("open");
 }
 
+// ---------- Custom wordlist drawer ----------
+function toggleWordlist() {
+    const d = document.getElementById("wordlist-drawer");
+    if (d) d.classList.toggle("open");
+}
+
+function updateWordlistPreview() {
+    const el = document.getElementById("brute-seeds");
+    if (!el) return;
+    const words = el.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+    const cnt = document.getElementById("wl-count");
+    if (cnt) cnt.textContent = words.length;
+    const names = words.filter(w => !/^\d+$/.test(w));
+    const years = words.filter(w => /^\d+$/.test(w));
+    const ex = [];
+    if (names.length) {
+        const n = names[0];
+        const cap = n.charAt(0).toUpperCase() + n.slice(1);
+        if (years.length) { ex.push(cap + "@" + years[0], cap + years[0]); }
+        ex.push(cap + "@123", n + "123");
+    }
+    const prev = document.getElementById("wl-preview");
+    if (prev) prev.innerHTML = ex.length
+        ? "Examples it will try: <span class='mono'>" + ex.slice(0, 4).map(esc).join(", ") + "</span>"
+        : "";
+}
+
 function looksLikeTarget(t) {
     const m = t.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
     if (!m) return false;
@@ -374,14 +401,16 @@ async function exploitVuln(idx) {
 }
 
 async function bruteForce(service, port, host) {
-    appendLog(`<div class="log-item running">⏳ Brute forcing ${esc(service)} on ${host}:${port}...</div>`);
+    const seedsEl = document.getElementById("brute-seeds");
+    const seeds = seedsEl ? seedsEl.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean) : [];
+    appendLog(`<div class="log-item running">⏳ Brute forcing ${esc(service)} on ${host}:${port}${seeds.length ? " (+" + seeds.length + " custom words)" : ""}...</div>`);
     setStatus("Brute forcing " + service + " on " + host + "...");
     document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
     try {
         const res = await fetch(`${API_BASE}/bruteforce`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ target: host, service: service, port: port, scan_session_id: state.sessionId }),
+            body: JSON.stringify({ target: host, service: service, port: port, scan_session_id: state.sessionId, seeds: seeds }),
         });
         if (failedResponse(res)) { setStatus("Brute force failed."); return; }
         const data = await res.json();

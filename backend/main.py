@@ -279,6 +279,7 @@ class BruteforceRequest(BaseModel):
     service: str
     port: int | None = None
     scan_session_id: int | None = None
+    seeds: list | None = None
 
 
 @app.post("/bruteforce")
@@ -286,7 +287,7 @@ def bruteforce(request: BruteforceRequest):
     try:
         response = requests.post(
             f"{KALI_AGENT_URL}/bruteforce",
-            json={"target": request.target, "service": request.service, "port": request.port},
+            json={"target": request.target, "service": request.service, "port": request.port, "seeds": request.seeds},
             timeout=200
         )
         response.raise_for_status()

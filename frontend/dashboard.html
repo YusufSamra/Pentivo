@@ -9,9 +9,10 @@
 </head>
 <body>
     <header>
-        <h1>PENT<span class="accent">IVO</span> — Attack Dashboard</h1>
+        <h1>PENT<span class="accent">IVO</span> </h1>
         <span id="session-label" class="muted">No active session</span>
         <span class="mode-badge">🔒 Manual Approval Mode</span>
+        <button class="secondary" onclick="toggleWordlist()">🎯 Wordlist (<span id="wl-count">0</span>)</button>
         <button class="secondary" onclick="toggleAttempts()">📜 Attempts (<span id="attempts-count">0</span>)</button>
         <button class="danger" onclick="killSwitch()">⛔ Kill Switch</button>
     </header>
@@ -52,6 +53,18 @@
         </div>
         <p class="muted" style="padding:0 16px;">Every action taken this session — including the ones that failed. Nothing hidden.</p>
         <div id="attempts-list"><p class="muted">No attempts yet.</p></div>
+    </div>
+
+    <div id="wordlist-drawer" class="side-drawer">
+        <div class="drawer-head">
+            <h3>🎯 Target profile — custom wordlist</h3>
+            <button class="secondary" onclick="toggleWordlist()">Close</button>
+        </div>
+        <p class="muted" style="padding:0 16px;">Optional. Add employee names, birth years, and company keywords — one per line. Pentivo turns them into likely passwords and tries them during brute force. Leave empty to use the common list only.</p>
+        <div style="padding:12px 16px 16px;">
+            <textarea id="brute-seeds" rows="10" placeholder="ahmed&#10;mohamed&#10;elsayed&#10;1998&#10;2024&#10;acme" oninput="updateWordlistPreview()"></textarea>
+            <div id="wl-preview" class="wl-preview"></div>
+        </div>
     </div>
 
     <script src="app.js"></script>
