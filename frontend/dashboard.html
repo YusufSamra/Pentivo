@@ -9,11 +9,12 @@
 </head>
 <body>
     <header>
-        <h1>PENT<span class="accent">IVO</span> </h1>
+        <h1>PENT<span class="accent">IVO</span></h1>
         <span id="session-label" class="muted">No active session</span>
         <span class="mode-badge">🔒 Manual Approval Mode</span>
         <button class="secondary" onclick="toggleWordlist()">🎯 Wordlist (<span id="wl-count">0</span>)</button>
         <button class="secondary" onclick="toggleAttempts()">📜 Attempts (<span id="attempts-count">0</span>)</button>
+        <button class="secondary" onclick="toggleSettings()">⚙️ Settings</button>
         <button class="danger" onclick="killSwitch()">⛔ Kill Switch</button>
     </header>
 
@@ -23,6 +24,7 @@
         <button class="secondary" onclick="loadLatestSession()">Load Latest Session</button>
         <button class="secondary" onclick="viewReport('bi')">View Report (AR+EN)</button>
         <button class="secondary" onclick="viewReport('en')">Report (EN)</button>
+        <button class="secondary" onclick="compareSessions()">🔁 Compare sessions</button>
         <button class="secondary" onclick="exportSession()">Export JSON</button>
     </div>
 
@@ -67,6 +69,32 @@
         </div>
     </div>
 
+    <div id="settings-drawer" class="side-drawer">
+        <div class="drawer-head">
+            <h3>⚙️ Settings</h3>
+            <button class="secondary" onclick="toggleSettings()">Close</button>
+        </div>
+        <div class="set-body">
+            <label class="set-label">Backend URL</label>
+            <input type="text" id="set-api" class="set-input" placeholder="http://127.0.0.1:8000">
+            <p class="set-hint">Where the Pentivo backend runs. Change only if it's on another machine or port.</p>
+
+            <label class="set-label">Access key</label>
+            <input type="password" id="set-key" class="set-input" placeholder="your PENTIVO_KEY">
+            <p class="set-hint">Required to run actions (exploit, brute force, kill). Must match PENTIVO_KEY in the backend .env.</p>
+
+            <label class="set-remember">
+                <input type="checkbox" id="set-remember-key"> Remember the key on this browser
+            </label>
+
+            <div class="set-actions">
+                <button onclick="saveSettings()">Save</button>
+                <button class="secondary" onclick="clearKey()">Clear key</button>
+            </div>
+            <p id="set-saved" class="set-hint set-saved">Saved ✓</p>
+        </div>
+        
+    </div>
     <script src="app.js"></script>
 </body>
 </html>

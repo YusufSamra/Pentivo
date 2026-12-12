@@ -1,10 +1,20 @@
-const API_BASE = "http://127.0.0.1:8000";
+let API_BASE = localStorage.getItem("pentivo_api_base") || "http://127.0.0.1:8000";
 
 let state = { sessionId: null, ranked: [], selectedHost: null, readonly: false, attempts: [] };
 const BRUTE_SERVICES = ["ssh", "ftp", "mysql", "postgresql", "postgres", "telnet", "smb", "microsoft-ds"];
 let network = null, gNodes = null, gEdges = null;
 
 function setStatus(msg) { document.getElementById("status").textContent = msg; }
+
+// access key for exploitation actions — asked once, kept for the session
+function apiKey() {
+    let k = sessionStorage.getItem("pentivo_key") || localStorage.getItem("pentivo_key");
+    if (!k) {
+        k = (prompt("Enter the Pentivo access key to run actions:") || "").trim();
+        if (k) sessionStorage.setItem("pentivo_key", k);
+    }
+    return k;
+}
 function cssId(s) { return (s || "").replace(/[^a-zA-Z0-9]/g, "_"); }
 function esc(s) { if (s == null) return ""; return String(s).replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function sevClass(sev) {
@@ -47,6 +57,7 @@ function describeFailure(res) {
     const s = res.status;
     if (s === 503) return { title: "Scan engine offline", message: "The engine didn't respond. Make sure it's running, then retry." };
     if (s === 504) return { title: "Request timed out", message: "This took too long. Try again, or scan fewer hosts at once." };
+    if (s === 401) return { title: "Access denied", message: "Wrong or missing access key — you'll be asked for it again." };
     if (s === 403) return { title: "Target not allowed", message: "That target isn't in the authorized scope for testing." };
     if (s === 400) return { title: "Invalid request", message: "Something about that request wasn't valid. Check your input and try again." };
     if (s >= 500) return { title: "Something went wrong", message: "The server hit an unexpected error. Try again in a moment." };
@@ -56,7 +67,7 @@ function describeFailure(res) {
 // returns true (and shows a toast) if the response is an error — use right after a fetch
 function failedResponse(res) {
     if (res.ok) return false;
-    const info = describeFailure(res);
+    if (res.status === 401) { sessionStorage.removeItem("pentivo_key"); localStorage.removeItem("pentivo_key"); }    const info = describeFailure(res);
     showError(info.title, info.message);
     return true;
 }
@@ -370,7 +381,7 @@ async function exploitVuln(idx) {
     try {
         const res = await fetch(`${API_BASE}/exploit`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({
                 session_id: state.sessionId, target: item.host, exploit_info: item.exploit_info,
                 cve_id: item.cve_id, ranked: state.ranked, current_index: idx,
@@ -409,7 +420,7 @@ async function bruteForce(service, port, host) {
     try {
         const res = await fetch(`${API_BASE}/bruteforce`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({ target: host, service: service, port: port, scan_session_id: state.sessionId, seeds: seeds }),
         });
         if (failedResponse(res)) { setStatus("Brute force failed."); return; }
@@ -517,11 +528,56 @@ function viewReport(lang) {
     window.open(`${API_BASE}/sessions/${state.sessionId}/report${q}`, "_blank");
 }
 
+function compareSessions() {
+    const oldId = (prompt("Previous session ID (the earlier scan):") || "").trim();
+    if (!oldId) return;
+    const newId = (prompt("New session ID (the later scan):", state.sessionId || "") || "").trim();
+    if (!newId) return;
+    window.open(`${API_BASE}/retest/${oldId}/${newId}`, "_blank");
+}
+
+// ---------- Settings drawer ----------
+function toggleSettings() {
+    const d = document.getElementById("settings-drawer");
+    if (!d) return;
+    const opening = !d.classList.contains("open");
+    d.classList.toggle("open");
+    if (opening) loadSettings();
+}
+function loadSettings() {
+    document.getElementById("set-api").value =
+        localStorage.getItem("pentivo_api_base") || "http://127.0.0.1:8000";
+    const remembered = localStorage.getItem("pentivo_key");
+    document.getElementById("set-remember-key").checked = !!remembered;
+    document.getElementById("set-key").value =
+        remembered || sessionStorage.getItem("pentivo_key") || "";
+}
+function saveSettings() {
+    const api = document.getElementById("set-api").value.trim();
+    const key = document.getElementById("set-key").value.trim();
+    const remember = document.getElementById("set-remember-key").checked;
+    if (api) { localStorage.setItem("pentivo_api_base", api); API_BASE = api; }
+    if (key) {
+        if (remember) { localStorage.setItem("pentivo_key", key); sessionStorage.removeItem("pentivo_key"); }
+        else { sessionStorage.setItem("pentivo_key", key); localStorage.removeItem("pentivo_key"); }
+    }
+    const s = document.getElementById("set-saved");
+    s.style.display = "block";
+    setTimeout(() => { s.style.display = "none"; }, 2000);
+}
+function clearKey() {
+    sessionStorage.removeItem("pentivo_key");
+    localStorage.removeItem("pentivo_key");
+    document.getElementById("set-key").value = "";
+    document.getElementById("set-remember-key").checked = false;
+    if (typeof showToast === "function") showToast("info", "Access key cleared", "You'll be asked for it next time you run an action.");
+}
+
 async function killSwitch() {
     if (!confirm("Stop all active sessions?")) return;
     setStatus("Stopping all sessions...");
     try {
-        const res = await fetch(`${API_BASE}/kill`, { method: "POST" });
+        const res = await fetch(`${API_BASE}/kill`, { method: "POST", headers: { "X-Pentivo-Key": apiKey() } });
         if (failedResponse(res)) { setStatus("Kill failed."); return; }
         const data = await res.json();
         const n = (data.killed_sessions || []).length;
@@ -540,7 +596,7 @@ async function postExploit(sessionId, host) {
     try {
         const res = await fetch(`${API_BASE}/postexploit`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({ session_id: sessionId, target: host, scan_session_id: state.sessionId }),
         });
         if (failedResponse(res)) { setStatus("Post-exploit failed."); return; }

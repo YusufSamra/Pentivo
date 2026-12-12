@@ -41,6 +41,7 @@ def init_db():
             exploitability_estimate TEXT,
             priority_score REAL,
             ready_to_execute INTEGER,
+            reasoning TEXT,
             FOREIGN KEY (session_id) REFERENCES scan_sessions(id)
         )
     """)
@@ -61,6 +62,11 @@ def init_db():
             FOREIGN KEY (session_id) REFERENCES scan_sessions(id)
         )
     """)
+    # migration: older databases may be missing the reasoning column
+    try:
+        cursor.execute("ALTER TABLE findings ADD COLUMN reasoning TEXT")
+    except Exception:
+        pass
 
     conn.commit()
     conn.close()
@@ -98,8 +104,8 @@ def save_findings(session_id: int, ranked_list: list):
             INSERT INTO findings (
                 session_id, host, port, service, product, version,
                 cve_id, cvss_score, severity, ai_severity,
-                exploitability_estimate, priority_score, ready_to_execute
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                exploitability_estimate, priority_score, ready_to_execute, reasoning
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             session_id,
             item.get("host"),
@@ -114,6 +120,7 @@ def save_findings(session_id: int, ranked_list: list):
             item.get("exploitability_estimate"),
             item.get("priority_score"),
             1 if item.get("ready_to_execute") else 0,
+            item.get("reasoning"),
         ))
     conn.commit()
     conn.close()

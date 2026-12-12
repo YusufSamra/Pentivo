@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends, Header
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 import requests
@@ -8,9 +8,10 @@ from pentest_engine.decision_loop import decide_next_action
 from pentest_engine.cve_lookup import enrich_with_cves
 from fastapi.responses import HTMLResponse
 from backend.report_generator import generate_html_report
+from backend.retest import generate_retest_html
 from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_recon_pipeline
-from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT
+from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY
 from typing import Union
 
 
@@ -22,6 +23,12 @@ from backend.database import (
 
 
 app = FastAPI(title="Pentivo API")
+
+
+def require_key(x_pentivo_key: str = Header(default="")):
+    """Gate for exploitation actions — the client must send the access key."""
+    if x_pentivo_key != PENTIVO_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing access key.")
 
 init_db()
 
@@ -227,7 +234,7 @@ class ExploitRequest(BaseModel):
     current_index: int
 
 
-@app.post("/exploit")
+@app.post("/exploit", dependencies=[Depends(require_key)])
 def exploit(request: ExploitRequest):
     """Phase B: تنفيذ ثغرة واحدة اخترتها انت على هدف واحد، تحليل، وتوصية بالخطوة الجاية."""
     if not request.exploit_info:
@@ -282,7 +289,7 @@ class BruteforceRequest(BaseModel):
     seeds: list | None = None
 
 
-@app.post("/bruteforce")
+@app.post("/bruteforce", dependencies=[Depends(require_key)])
 def bruteforce(request: BruteforceRequest):
     try:
         response = requests.post(
@@ -343,6 +350,11 @@ def session_report(session_id: int, lang: str = "bi"):
     return generate_html_report(session_id, lang)
 
 
+@app.get("/retest/{old_id}/{new_id}", response_class=HTMLResponse)
+def retest_report(old_id: int, new_id: int):
+    return generate_retest_html(old_id, new_id)
+
+
 @app.get("/sessions/{session_id}/export")
 def export_session(session_id: int):
     data = {
@@ -353,7 +365,7 @@ def export_session(session_id: int):
     headers = {"Content-Disposition": f'attachment; filename="pentivo_session_{session_id}.json"'}
     return JSONResponse(content=data, headers=headers)
 
-@app.post("/kill")
+@app.post("/kill", dependencies=[Depends(require_key)])
 def kill():
     try:
         response = requests.post(f"{KALI_AGENT_URL}/kill", timeout=30)
@@ -371,7 +383,7 @@ class PostExploitRequest(BaseModel):
     scan_session_id: int | None = None
 
 
-@app.post("/postexploit")
+@app.post("/postexploit", dependencies=[Depends(require_key)])
 def postexploit(request: PostExploitRequest):
     try:
         response = requests.post(

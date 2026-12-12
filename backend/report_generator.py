@@ -95,6 +95,8 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
     total_findings = len(findings)
     critical_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "CRITICAL")
     high_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "HIGH")
+    medium_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "MEDIUM")
+    low_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "LOW")
     executable_count = sum(1 for f in findings if f.get("ready_to_execute"))
     successful_execs = sum(1 for e in executions if e.get("success"))
     root_achieved = sum(1 for e in executions if e.get("is_root"))
@@ -209,6 +211,17 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
             rel += f'<div class="ar" style="color:#5B6B82;font-size:12px;margin-top:3px;">{_e(rel_ar)}</div>'
         comp_rows += f"<tr><td>{_e(fw)}</td><td><b>{_e(ctrl)}</b></td><td>{rel}</td></tr>"
 
+    # --- Risk overview bar chart (pure CSS) ---
+    sev_counts = [("Critical", critical_count, "#E63946"), ("High", high_count, "#F77F00"),
+                  ("Medium", medium_count, "#FCBF49"), ("Low", low_count, "#90BE6D")]
+    chart_max = max(1, critical_count, high_count, medium_count, low_count)
+    chart_rows = ""
+    for name, n, col in sev_counts:
+        w = int(round(n / chart_max * 100))
+        chart_rows += (f'<div class="bar-row"><span class="bar-lbl">{name}</span>'
+                       f'<div class="bar-track"><div class="bar-fill" style="width:{w}%;background:{col};"></div></div>'
+                       f'<span class="bar-n">{n}</span></div>')
+
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     html_out = f"""<!DOCTYPE html>
@@ -239,6 +252,12 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
         .stat.crit .num {{ color: #E63946; }}
         .stat.root .num {{ color: #B8860B; }}
         .stat .label {{ font-size: 12px; color: #5B6B82; margin-top: 4px; }}
+        .chart {{ margin: 12px 0; }}
+        .bar-row {{ display: flex; align-items: center; gap: 12px; margin: 8px 0; }}
+        .bar-lbl {{ width: 70px; font-size: 13px; color: #5B6B82; }}
+        .bar-track {{ flex: 1; background: #eef1f5; border-radius: 6px; height: 20px; overflow: hidden; }}
+        .bar-fill {{ height: 100%; border-radius: 6px; min-width: 2px; }}
+        .bar-n {{ width: 28px; text-align: right; font-weight: bold; font-size: 13px; }}
         table {{ width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }}
         th {{ background: #121A2E; color: #fff; padding: 10px; text-align: left; font-weight: 600; }}
         td {{ padding: 10px; border-bottom: 1px solid #eee; }}
@@ -257,6 +276,8 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
         .roadmap li {{ margin: 8px 0; line-height: 1.6; }}
         .note {{ margin-top: 28px; padding: 12px 16px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; font-size: 13px; color: #9a3412; }}
         .footer {{ margin-top: 36px; color: #999; font-size: 12px; text-align: center; }}
+        .print-btn {{ position: fixed; top: 16px; right: 16px; background: #00C896; color: #052e24; border: none; padding: 8px 14px; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 13px; z-index: 50; }}
+        @media print {{ .print-btn {{ display: none; }} body {{ background: #fff; padding: 0; }} .container {{ box-shadow: none; max-width: 100%; }} }}
         a {{ color: #0E8F6F; }}
     </style>
 </head>
@@ -268,6 +289,7 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
             <div class="conf">CONFIDENTIAL</div>
         </div>
         <div class="body">
+            <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
             <div class="meta">
                 Session #{session_id} &nbsp;·&nbsp; Target: {_e(target)} &nbsp;·&nbsp;
                 Started: {_e(session.get('started_at') or 'N/A')} &nbsp;·&nbsp;
@@ -285,6 +307,9 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
                 <div class="stat"><div class="num">{successful_execs}</div><div class="label">Successful</div></div>
                 <div class="stat root"><div class="num">{root_achieved}</div><div class="label">Root access</div></div>
             </div>
+
+            <h2>Risk overview {ar('<span class="ar-h">نظرة عامة على المخاطر</span>')}</h2>
+            <div class="chart">{chart_rows}</div>
 
             <h2>Scope and methodology {ar('<span class="ar-h">النطاق والمنهجية</span>')}</h2>
             <p style="line-height:1.8;">

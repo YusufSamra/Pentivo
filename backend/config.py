@@ -5,6 +5,7 @@ load_dotenv()
 
 # --- Network ---
 KALI_AGENT_URL = os.getenv("KALI_AGENT_URL", "http://localhost:8001")
+PENTIVO_KEY = os.getenv("PENTIVO_KEY", "change-me")
 ALLOWED_NETWORK_CIDR = os.getenv("ALLOWED_NETWORK_CIDR", "192.168.243.0/24")
 
 # --- AI Service ---
