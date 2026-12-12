@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import html
 
 
@@ -13,7 +13,36 @@ REMEDIATION_MAP = {
     "CVE-2011-2523": "Remove the backdoored vsftpd 2.3.4 and install a clean build (2.3.5+) from a trusted source; limit FTP exposure to trusted hosts.",
     "CVE-2015-3306": "Upgrade ProFTPD to 1.3.5a+ and disable mod_copy if it is not needed; restrict FTP access to trusted networks.",
     "CVE-2020-1938": "Upgrade Tomcat and set a secret on the AJP connector (secretRequired), or disable the AJP connector (port 8009) if it is unused.",
+    "CVE-2007-2447": "Upgrade Samba to a patched release; the username map script option allows command injection and should not be used.",
+    "CVE-2010-2075": "Reinstall UnrealIRCd from a verified, untampered source; the distributed archive contained a backdoor.",
+    "CVE-2004-2687": "Disable distccd or restrict it to trusted hosts only; it allows unauthenticated command execution by design.",
+    "CVE-2011-3556": "Restrict RMI registry access and run the JVM with a security manager; do not expose RMI to untrusted networks.",
+    "CVE-2017-0144": "Apply Microsoft patch MS17-010, disable SMBv1, and restrict SMB (445) to trusted hosts.",
 }
+
+IMPACT_MAP = {
+    "CRITICAL": "An attacker could fully compromise this host — typically remote code execution and complete control of the system and its data.",
+    "HIGH": "An attacker could gain significant unauthorized access to the host or the data it holds.",
+    "MEDIUM": "An attacker could obtain limited access or information that aids a broader attack.",
+    "LOW": "Limited direct risk; may assist an attacker when combined with other weaknesses.",
+}
+
+# Informational mapping of finding types to local regulatory control domains.
+# (framework, control, relevance EN, relevance AR)
+COMPLIANCE_MAP = [
+    ("NCA ECC (KSA)", "2-10 Vulnerability Management",
+     "Unpatched services identified here fall under this control; remediate and reassess.",
+     "الثغرات غير المصحّحة هنا تندرج تحت هذا الضابط؛ يجب معالجتها وإعادة التقييم."),
+    ("NCA ECC (KSA)", "2-11 Penetration Testing",
+     "This engagement supports the mandatory penetration-testing requirement.",
+     "هذا الاختبار يدعم متطلب اختبار الاختراق الإلزامي."),
+    ("EG-FinCSF (Egypt / CBE)", "CTO-9 Vulnerability and Patch Management",
+     "Findings map to vulnerability and patch management obligations.",
+     "النتائج ترتبط بالتزامات إدارة الثغرات والتصحيحات."),
+    ("EG-FinCSF (Egypt / CBE)", "OVM-3 Cybersecurity Testing",
+     "This engagement contributes to the cybersecurity-testing requirement.",
+     "هذا الاختبار يساهم في متطلب اختبارات الأمن السيبراني."),
+]
 
 
 def _remediation(cve_id):
@@ -22,13 +51,22 @@ def _remediation(cve_id):
         "Apply the latest vendor patch for this component and restrict network exposure to trusted hosts."
     )
 
+
+def _impact(severity):
+    return IMPACT_MAP.get((severity or "").upper(), "Impact depends on the surrounding environment and exposure.")
+
+
+def _description(f):
+    if f.get("reasoning"):
+        return _e(f.get("reasoning"))
+    return (f"The service {_e(f.get('product'))} {_e(f.get('version'))} on "
+            f"{_e(f.get('host'))}:{_e(f.get('port'))} is affected by {_e(f.get('cve_id'))}. "
+            "This was identified from the detected service version during reconnaissance and "
+            "cross-referenced against the NVD vulnerability database.")
+
+
 def _severity_color(severity: str) -> str:
-    colors = {
-        "CRITICAL": "#E63946",
-        "HIGH": "#F77F00",
-        "MEDIUM": "#FCBF49",
-        "LOW": "#90BE6D",
-    }
+    colors = {"CRITICAL": "#E63946", "HIGH": "#F77F00", "MEDIUM": "#FCBF49", "LOW": "#90BE6D"}
     return colors.get((severity or "").upper(), "#999999")
 
 
@@ -39,122 +77,264 @@ def _get_session_info(session_id: int) -> dict:
     return {}
 
 
-def generate_html_report(session_id: int) -> str:
+def generate_html_report(session_id: int, lang: str = "bi") -> str:
+    bilingual = (lang or "bi").lower() != "en"
+
+    def ar(block_html: str) -> str:
+        return block_html if bilingual else ""
+
     session = _get_session_info(session_id)
-    findings = get_session_findings(session_id)
+    findings = sorted(
+        get_session_findings(session_id),
+        key=lambda f: (f.get("priority_score") or 0),
+        reverse=True,
+    )
     executions = get_session_executions(session_id)
 
+    target = session.get("target_range") or "N/A"
     total_findings = len(findings)
     critical_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "CRITICAL")
+    high_count = sum(1 for f in findings if (f.get("severity") or "").upper() == "HIGH")
     executable_count = sum(1 for f in findings if f.get("ready_to_execute"))
     successful_execs = sum(1 for e in executions if e.get("success"))
     root_achieved = sum(1 for e in executions if e.get("is_root"))
 
-    findings_rows = ""
-    for f in findings:
-        color = _severity_color(f.get("severity"))
-        ready = "✓" if f.get("ready_to_execute") else "—"
-        findings_rows += f"""
-        <tr>
-            <td>{_e(f.get('host'))}</td>
-            <td>{_e(f.get('port'))}</td>
-            <td>{_e(f.get('product'))} {_e(f.get('version'))}</td>
-            <td>{_e(f.get('cve_id'))}</td>
-            <td><span style="color:{color};font-weight:bold;">{_e(f.get('severity'))}</span></td>
-            <td>{_e(f.get('cvss_score'))}</td>
-            <td>{_e(f.get('ai_severity'))}</td>
-            <td>{_e(f.get('priority_score'))}</td>
-            <td style="text-align:center;">{ready}</td>
-            <td style="font-size:12px;">{_e(_remediation(f.get('cve_id')))}</td>
-        </tr>"""
+    if critical_count:
+        posture = "Critical"
+    elif high_count:
+        posture = "High"
+    elif total_findings:
+        posture = "Moderate"
+    else:
+        posture = "Low"
 
+    summary_en = (
+        f"A penetration test was performed against {_e(target)}. Pentivo discovered "
+        f"{total_findings} vulnerabilities ({critical_count} critical, {high_count} high), "
+        f"of which {executable_count} were confirmed exploitable. With explicit human approval, "
+        f"{successful_execs} exploit(s) succeeded, reaching root-level access on {root_achieved} "
+        f"target(s). The overall risk posture is assessed as {posture}."
+    )
+    summary_ar = (
+        f"تم إجراء اختبار اختراق على النطاق {_e(target)}. اكتشف Pentivo "
+        f"{total_findings} ثغرة ({critical_count} حرجة و{high_count} عالية)، تأكّد أن "
+        f"{executable_count} منها قابلة للاستغلال. وبموافقة بشرية صريحة، نجحت "
+        f"{successful_execs} محاولة استغلال وتم الوصول إلى صلاحيات الجذر على {root_achieved} هدف. "
+        f"التقييم العام لمستوى الخطورة: {posture}."
+    )
+
+    # --- Findings summary table ---
+    summary_rows = ""
+    for i, f in enumerate(findings, start=1):
+        color = _severity_color(f.get("severity"))
+        summary_rows += f"""
+        <tr>
+            <td>F{i:02d}</td>
+            <td>{_e(f.get('product'))} {_e(f.get('version'))} — {_e(f.get('cve_id'))}</td>
+            <td><span class="pill" style="background:{color};">{_e(f.get('severity'))}</span></td>
+            <td>{_e(f.get('host'))}:{_e(f.get('port'))}</td>
+            <td style="font-weight:bold;">{_e(f.get('priority_score'))}</td>
+        </tr>"""
+    if not summary_rows:
+        summary_rows = '<tr><td colspan="5" style="text-align:center;color:#999;">No findings recorded</td></tr>'
+
+    # --- Detailed findings (one card per weakness) ---
+    detail_cards = ""
+    for i, f in enumerate(findings, start=1):
+        color = _severity_color(f.get("severity"))
+        mitre = f.get("mitre")
+        mitre_row = ""
+        if isinstance(mitre, dict) and mitre.get("id"):
+            mitre_row = f"<tr><td>MITRE ATT&CK</td><td>{_e(mitre.get('id'))} · {_e(mitre.get('name'))}</td></tr>"
+        cve = f.get("cve_id") or ""
+        ref = (f'<a href="https://nvd.nist.gov/vuln/detail/{_e(cve)}">{_e(cve)} — NVD</a>'
+               if cve else "—")
+        status = "Confirmed exploitable" if f.get("ready_to_execute") else "Not confirmed"
+        detail_cards += f"""
+        <div class="finding">
+            <div class="finding-head" style="border-left:5px solid {color};">
+                <span class="fid">F{i:02d}</span>
+                <span class="ftitle">{_e(f.get('product'))} {_e(f.get('version'))} — {_e(f.get('cve_id'))}</span>
+                <span class="pill" style="background:{color};margin-left:auto;">{_e(f.get('severity'))}</span>
+            </div>
+            <table class="kv">
+                <tr><td>Affected asset</td><td>{_e(f.get('host'))}:{_e(f.get('port'))} ({_e(f.get('product'))} {_e(f.get('version'))})</td></tr>
+                <tr><td>CVSS</td><td>{_e(f.get('cvss_score'))}</td></tr>
+                <tr><td>AI severity / priority</td><td>{_e(f.get('ai_severity'))} · {_e(f.get('priority_score'))}</td></tr>
+                {mitre_row}
+                <tr><td>Status</td><td>{status}</td></tr>
+            </table>
+            <div class="sec"><b>Description</b><p>{_description(f)}</p></div>
+            <div class="sec"><b>Impact</b><p>{_impact(f.get('severity'))}</p></div>
+            <div class="sec"><b>Remediation</b><p>{_e(_remediation(f.get('cve_id')))}</p></div>
+            <div class="sec"><b>Reference</b><p>{ref}</p></div>
+        </div>"""
+    if not detail_cards:
+        detail_cards = '<p style="color:#999;">No findings to detail.</p>'
+
+    # --- Execution results ---
     exec_rows = ""
     for e in executions:
         status_text = "Success" if e.get("success") else "Failed"
         status_color = "#2A9D8F" if e.get("success") else "#E63946"
-        root_text = "ROOT" if e.get("is_root") else _e(e.get("current_user") or "—")
+        access = ("<b style='color:#B8860B;'>ROOT</b>" if e.get("is_root")
+                  else _e(e.get("current_user") or "—"))
         exec_rows += f"""
         <tr>
             <td>{_e(e.get('host'))}</td>
             <td>{_e(e.get('cve_id'))}</td>
             <td style="font-family:monospace;font-size:12px;">{_e(e.get('module'))}</td>
             <td><span style="color:{status_color};font-weight:bold;">{status_text}</span></td>
-            <td>{root_text}</td>
-            <td>{_e(e.get('executed_at'))}</td>
+            <td>{access}</td>
+            <td style="font-size:12px;color:#5B6B82;">{_e(e.get('executed_at'))}</td>
         </tr>"""
-
     if not exec_rows:
-        exec_rows = '<tr><td colspan="6" style="text-align:center;color:#999;">No executions recorded</td></tr>'
+        exec_rows = ('<tr><td colspan="6" style="text-align:center;color:#999;">'
+                     'No executions recorded</td></tr>')
 
-    html = f"""<!DOCTYPE html>
+    # --- Remediation roadmap (ordered by priority) ---
+    roadmap = ""
+    for i, f in enumerate(findings, start=1):
+        if i > 10:
+            break
+        roadmap += f"<li><b>F{i:02d} — {_e(f.get('cve_id'))}</b> on {_e(f.get('host'))}: {_e(_remediation(f.get('cve_id')))}</li>"
+    if not roadmap:
+        roadmap = "<li>No remediation items.</li>"
+
+    # --- Local compliance mapping ---
+    comp_rows = ""
+    for fw, ctrl, rel_en, rel_ar in COMPLIANCE_MAP:
+        rel = _e(rel_en)
+        if bilingual:
+            rel += f'<div class="ar" style="color:#5B6B82;font-size:12px;margin-top:3px;">{_e(rel_ar)}</div>'
+        comp_rows += f"<tr><td>{_e(fw)}</td><td><b>{_e(ctrl)}</b></td><td>{rel}</td></tr>"
+
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    html_out = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pentivo Report — Session {session_id}</title>
     <style>
-        body {{ font-family: 'Segoe UI', Arial, sans-serif; margin: 0; padding: 40px; background: #f4f6f9; color: #1f2937; }}
-        .container {{ max-width: 1100px; margin: 0 auto; background: #fff; padding: 40px; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); }}
-        h1 {{ color: #121A2E; border-bottom: 3px solid #00C896; padding-bottom: 12px; }}
-        h2 {{ color: #121A2E; margin-top: 36px; }}
-        .meta {{ color: #5B6B82; font-size: 14px; margin-bottom: 24px; }}
-        .summary {{ display: flex; gap: 16px; flex-wrap: wrap; margin: 24px 0; }}
-        .stat {{ flex: 1; min-width: 150px; background: #E6F7F1; padding: 20px; border-radius: 8px; text-align: center; }}
-        .stat .num {{ font-size: 32px; font-weight: bold; color: #0E8F6F; }}
-        .stat .label {{ font-size: 13px; color: #5B6B82; margin-top: 4px; }}
-        table {{ width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; }}
-        th {{ background: #121A2E; color: #fff; padding: 10px; text-align: left; }}
+        body {{ font-family: 'Segoe UI', Tahoma, Arial, sans-serif; margin: 0; padding: 40px; background: #f4f6f9; color: #1f2937; }}
+        .container {{ max-width: 1100px; margin: 0 auto; background: #fff; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); overflow: hidden; }}
+        .head {{ background: #121A2E; color: #fff; padding: 30px 40px; border-bottom: 4px solid #00C896; }}
+        .head h1 {{ margin: 0; font-size: 25px; }}
+        .head .ar {{ color: #00C896; font-size: 18px; margin-top: 4px; }}
+        .conf {{ display: inline-block; margin-top: 14px; background: #E63946; color: #fff; font-size: 11px; font-weight: bold; letter-spacing: 1px; padding: 4px 12px; border-radius: 4px; }}
+        .body {{ padding: 32px 40px 44px; }}
+        .meta {{ color: #5B6B82; font-size: 13px; margin-bottom: 20px; }}
+        .ar {{ direction: rtl; text-align: right; }}
+        h2 {{ color: #121A2E; margin-top: 38px; display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #eef1f5; padding-bottom: 8px; }}
+        h2 .ar-h {{ color: #5B6B82; font-size: 15px; font-weight: normal; }}
+        .exec {{ background: #E6F7F1; border-left: 4px solid #00C896; border-radius: 8px; padding: 18px 22px; margin: 16px 0; }}
+        .exec.ar {{ border-left: none; border-right: 4px solid #00C896; }}
+        .exec .lbl {{ font-size: 12px; letter-spacing: .5px; color: #0E8F6F; font-weight: bold; text-transform: uppercase; }}
+        .exec p {{ margin: 8px 0 0; line-height: 1.8; }}
+        .summary {{ display: flex; gap: 12px; flex-wrap: wrap; margin: 22px 0; }}
+        .stat {{ flex: 1; min-width: 130px; background: #f7f9fb; border: 1px solid #eef1f5; padding: 16px; border-radius: 10px; text-align: center; }}
+        .stat .num {{ font-size: 28px; font-weight: bold; color: #0E8F6F; }}
+        .stat.crit .num {{ color: #E63946; }}
+        .stat.root .num {{ color: #B8860B; }}
+        .stat .label {{ font-size: 12px; color: #5B6B82; margin-top: 4px; }}
+        table {{ width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }}
+        th {{ background: #121A2E; color: #fff; padding: 10px; text-align: left; font-weight: 600; }}
         td {{ padding: 10px; border-bottom: 1px solid #eee; }}
-        tr:hover {{ background: #f9f9f9; }}
-        .footer {{ margin-top: 40px; color: #999; font-size: 12px; text-align: center; }}
+        tr:hover td {{ background: #f9fbfd; }}
+        .pill {{ display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: bold; color: #fff; }}
+        .finding {{ border: 1px solid #eef1f5; border-radius: 10px; margin: 16px 0; overflow: hidden; }}
+        .finding-head {{ display: flex; align-items: center; gap: 12px; background: #f7f9fb; padding: 12px 16px; }}
+        .finding-head .fid {{ font-weight: bold; color: #5B6B82; }}
+        .finding-head .ftitle {{ font-weight: bold; color: #121A2E; }}
+        table.kv {{ margin: 0; }}
+        table.kv td {{ padding: 7px 16px; border-bottom: 1px solid #f1f4f7; font-size: 13px; }}
+        table.kv td:first-child {{ color: #5B6B82; width: 190px; }}
+        .sec {{ padding: 10px 16px; }}
+        .sec b {{ color: #0E8F6F; font-size: 13px; }}
+        .sec p {{ margin: 4px 0 0; line-height: 1.7; font-size: 14px; }}
+        .roadmap li {{ margin: 8px 0; line-height: 1.6; }}
+        .note {{ margin-top: 28px; padding: 12px 16px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; font-size: 13px; color: #9a3412; }}
+        .footer {{ margin-top: 36px; color: #999; font-size: 12px; text-align: center; }}
+        a {{ color: #0E8F6F; }}
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>Pentivo — Penetration Test Report</h1>
-        <div class="meta">
-            Session #{session_id} &nbsp;·&nbsp;
-            Target: {_e(session.get('target_range') or 'N/A')} &nbsp;·&nbsp;
-            Started: {_e(session.get('started_at') or 'N/A')} &nbsp;·&nbsp;
-            Generated: {datetime.utcnow().isoformat()}
+        <div class="head">
+            <h1>Pentivo — Penetration Test Report</h1>
+            {ar('<div class="ar">بنتيفو — تقرير اختبار الاختراق</div>')}
+            <div class="conf">CONFIDENTIAL</div>
         </div>
+        <div class="body">
+            <div class="meta">
+                Session #{session_id} &nbsp;·&nbsp; Target: {_e(target)} &nbsp;·&nbsp;
+                Started: {_e(session.get('started_at') or 'N/A')} &nbsp;·&nbsp;
+                Generated: {generated} &nbsp;·&nbsp; Overall risk: <b>{posture}</b>
+            </div>
 
-        <div class="summary">
-            <div class="stat"><div class="num">{total_findings}</div><div class="label">Total Findings</div></div>
-            <div class="stat"><div class="num">{critical_count}</div><div class="label">Critical</div></div>
-            <div class="stat"><div class="num">{executable_count}</div><div class="label">Executable</div></div>
-            <div class="stat"><div class="num">{successful_execs}</div><div class="label">Successful Exploits</div></div>
-            <div class="stat"><div class="num">{root_achieved}</div><div class="label">Root Access</div></div>
-        </div>
+            <h2>Executive summary {ar('<span class="ar-h">الملخّص التنفيذي</span>')}</h2>
+            <div class="exec"><div class="lbl">Summary</div><p>{summary_en}</p></div>
+            {ar(f'<div class="exec ar"><div class="lbl">الملخّص</div><p>{summary_ar}</p></div>')}
 
-        <h2>Discovered Vulnerabilities</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>Host</th><th>Port</th><th>Service</th><th>CVE</th>
-                    <th>Severity</th><th>CVSS</th><th>AI Severity</th>
-                    <th>Priority</th><th>Ready</th><th>Remediation</th>
-                </tr>
-            </thead>
-            <tbody>{findings_rows}</tbody>
-        </table>
+            <div class="summary">
+                <div class="stat"><div class="num">{total_findings}</div><div class="label">Total findings</div></div>
+                <div class="stat crit"><div class="num">{critical_count}</div><div class="label">Critical</div></div>
+                <div class="stat"><div class="num">{executable_count}</div><div class="label">Exploitable</div></div>
+                <div class="stat"><div class="num">{successful_execs}</div><div class="label">Successful</div></div>
+                <div class="stat root"><div class="num">{root_achieved}</div><div class="label">Root access</div></div>
+            </div>
 
-        <h2>Execution Results</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>Host</th><th>CVE</th><th>Module</th>
-                    <th>Status</th><th>Access</th><th>Time</th>
-                </tr>
-            </thead>
-            <tbody>{exec_rows}</tbody>
-        </table>
+            <h2>Scope and methodology {ar('<span class="ar-h">النطاق والمنهجية</span>')}</h2>
+            <p style="line-height:1.8;">
+                <b>Scope:</b> the authorized lab network <b>{_e(target)}</b>. Only in-scope hosts were tested.<br>
+                <b>Approach:</b> grey-box, with a human approving every exploitation step (no automated attacks).<br>
+                <b>Phases:</b> reconnaissance (Nmap) → vulnerability identification (NVD/CVE) → AI-assisted risk
+                assessment (local LLM) → human-approved exploitation (Metasploit) → result analysis and
+                post-exploitation.<br>
+                <b>Frameworks:</b> MITRE ATT&amp;CK, CVSS, NVD. Findings are prioritised by realistic impact,
+                not by CVSS score alone.
+            </p>
 
-        <div class="footer">
-            Generated by Pentivo — AI Autonomous Pentest Decision Lab
+            <h2>Findings summary {ar('<span class="ar-h">ملخّص النتائج</span>')}</h2>
+            <table>
+                <thead><tr><th>ID</th><th>Finding</th><th>Severity</th><th>Affected asset</th><th>Priority</th></tr></thead>
+                <tbody>{summary_rows}</tbody>
+            </table>
+
+            <h2>Detailed findings {ar('<span class="ar-h">النتائج التفصيلية</span>')}</h2>
+            {detail_cards}
+
+            <h2>Execution results {ar('<span class="ar-h">نتائج التنفيذ</span>')}</h2>
+            <table>
+                <thead><tr><th>Host</th><th>CVE</th><th>Module</th><th>Status</th><th>Access</th><th>Time</th></tr></thead>
+                <tbody>{exec_rows}</tbody>
+            </table>
+
+            <h2>Remediation roadmap {ar('<span class="ar-h">خطة الإصلاح</span>')}</h2>
+            <ol class="roadmap">{roadmap}</ol>
+
+            <h2>Local compliance mapping {ar('<span class="ar-h">الربط بالأطر المحلية</span>')}</h2>
+            <table>
+                <thead><tr><th>Framework</th><th>Control</th><th>Relevance</th></tr></thead>
+                <tbody>{comp_rows}</tbody>
+            </table>
+            <p style="font-size:12px;color:#5B6B82;margin-top:8px;">Informational mapping to help scope remediation against local frameworks; not a formal compliance audit.{ar(' — ربط إرشادي للمساعدة في تحديد نطاق المعالجة مقابل الأطر المحلية، وليس تدقيق امتثال رسمي.')}</p>
+
+            <h2>Appendix — tools {ar('<span class="ar-h">ملحق — الأدوات</span>')}</h2>
+            <p style="line-height:1.8;">Nmap (discovery and service enumeration), NVD API (CVE mapping),
+            a local LLM via Ollama (risk assessment), and the Metasploit Framework (controlled, human-approved
+            exploitation). All actions were logged for audit.</p>
+
+            <div class="note">
+                For authorized security testing only{ar(' &nbsp;·&nbsp; للاختبار الأمني المصرّح به فقط')}.
+                This document is confidential and intended only for the recipient organisation.
+            </div>
+            <div class="footer">Generated by Pentivo — AI Autonomous Pentest Decision Lab</div>
         </div>
     </div>
 </body>
 </html>"""
 
-    return html
+    return html_out

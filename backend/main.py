@@ -1,3 +1,4 @@
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 import requests
@@ -8,7 +9,7 @@ from pentest_engine.cve_lookup import enrich_with_cves
 from fastapi.responses import HTMLResponse
 from backend.report_generator import generate_html_report
 from fastapi.middleware.cors import CORSMiddleware
-from backend.orchestrator import run_full_pipeline, run_recon_pipeline
+from backend.orchestrator import run_recon_pipeline
 from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT
 from typing import Union
 
@@ -168,47 +169,6 @@ def rank(request: RankRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ranking error: {e}")
 
-class RunRequest(BaseModel):
-    ranked: list
-
-
-@app.post("/run")
-def run(request: RunRequest):
-    target_item = None
-    for item in request.ranked:
-        if item.get("ready_to_execute"):
-            target_item = item
-            break
-
-    if not target_item:
-        return {
-            "executed": False,
-            "message": "No ranked vulnerability is ready to execute (no verified Metasploit module mapped)."
-        }
-
-    try:
-        response = requests.post(
-            f"{KALI_AGENT_URL}/execute",
-            json={
-                "target": target_item["host"],
-                "cve_id": target_item["cve_id"]
-            },
-            timeout=120
-        )
-        response.raise_for_status()
-        return {
-            "executed": True,
-            "target_item": target_item,
-            "result": response.json()
-        }
-    except requests.exceptions.ConnectionError:
-        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
-    except requests.exceptions.Timeout:
-        raise HTTPException(status_code=504, detail="Execution timed out.")
-    except requests.exceptions.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
-
-
 class AnalyzeResultRequest(BaseModel):
     execution_result: dict
 
@@ -318,6 +278,7 @@ class BruteforceRequest(BaseModel):
     target: str
     service: str
     port: int | None = None
+    scan_session_id: int | None = None
 
 
 @app.post("/bruteforce")
@@ -329,7 +290,17 @@ def bruteforce(request: BruteforceRequest):
             timeout=200
         )
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        if request.scan_session_id is not None:
+            creds = data.get("credentials") or []
+            save_execution(
+                request.scan_session_id, request.target,
+                f"(brute force) {request.service}",
+                f"brute-force/{request.service}",
+                {"success": bool(data.get("success") and creds)},
+                {"current_user": ", ".join(creds) if creds else None, "is_root": False},
+            )
+        return data
     except requests.exceptions.ConnectionError:
         raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
     except requests.exceptions.Timeout:
@@ -367,12 +338,9 @@ def session_executions(session_id: int):
 
 
 @app.get("/sessions/{session_id}/report", response_class=HTMLResponse)
-def session_report(session_id: int):
-    return generate_html_report(session_id)
+def session_report(session_id: int, lang: str = "bi"):
+    return generate_html_report(session_id, lang)
 
-
-class FullRunRequest(BaseModel):
-    target_range: str
 
 @app.get("/sessions/{session_id}/export")
 def export_session(session_id: int):
@@ -383,11 +351,6 @@ def export_session(session_id: int):
     }
     headers = {"Content-Disposition": f'attachment; filename="pentivo_session_{session_id}.json"'}
     return JSONResponse(content=data, headers=headers)
-
-@app.post("/full_run")
-def full_run(request: FullRunRequest):
-    return run_full_pipeline(request.target_range, ai_decide_url=None)
-
 
 @app.post("/kill")
 def kill():
@@ -404,6 +367,7 @@ def kill():
 class PostExploitRequest(BaseModel):
     session_id: Union[int, str]
     target: str = ""
+    scan_session_id: int | None = None
 
 
 @app.post("/postexploit")
@@ -415,7 +379,17 @@ def postexploit(request: PostExploitRequest):
             timeout=90,
         )
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        if request.scan_session_id is not None:
+            save_execution(
+                request.scan_session_id, request.target,
+                "(post-exploit)",
+                "post-exploitation",
+                {"success": bool(data.get("success"))},
+                {"current_user": "root" if data.get("is_root") else "user",
+                 "is_root": bool(data.get("is_root"))},
+            )
+        return data
     except requests.exceptions.ConnectionError:
         raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
     except requests.exceptions.Timeout:

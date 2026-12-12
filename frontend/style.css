@@ -79,3 +79,46 @@ button.danger:hover { background: #b22a35; }
 .post-ex-bar { margin: 8px 0; }
 .privesc-box { margin-top: 8px; padding: 8px; border-left: 3px solid #FCBF49; background: rgba(252,191,73,0.08); border-radius: 4px; }
 .privesc-box ul { margin: 4px 0 0 18px; }
+/* --- Attempts transparency drawer --- */
+.attempts-drawer { position: fixed; top: 0; right: 0; width: 420px; max-width: 90vw; height: 100vh; background: #121A2E; border-left: 2px solid #00C896; box-shadow: -8px 0 24px rgba(0,0,0,.4); transform: translateX(100%); transition: transform .2s ease; z-index: 1000; overflow-y: auto; }
+.attempts-drawer.open { transform: translateX(0); }
+.attempts-head { display: flex; justify-content: space-between; align-items: center; padding: 16px; border-bottom: 1px solid #1F2937; }
+.attempts-head h3 { color: #00C896; font-size: 14px; }
+#attempts-list { padding: 12px 16px; }
+.attempt { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 6px; margin-bottom: 8px; background: #0f1826; border-left: 3px solid #4b5563; }
+.attempt.success { border-left-color: #0E8F6F; }
+.attempt.fail { border-left-color: #E63946; }
+.attempt.info { border-left-color: #2A9D8F; }
+.attempt-dot { font-size: 14px; margin-top: 1px; }
+.attempt-body { flex: 1; }
+.attempt-title { font-weight: bold; color: #fff; font-size: 13px; }
+.attempt-meta { font-size: 11px; color: #8B98A5; margin-top: 2px; }
+.attempt-time { font-size: 10px; color: #5B6B82; margin-top: 2px; }
+
+/* --- Toast notifications --- */
+#toast-container { position: fixed; top: 16px; right: 16px; display: flex; flex-direction: column; gap: 10px; z-index: 9999; max-width: 340px; }
+.toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; background: #1f2937; color: #e5e7eb; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); animation: toast-in .18s ease-out; }
+.toast-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: 0 0 auto; background: #9ca3af; }
+.toast.error .toast-dot { background: #ef4444; }
+.toast.warn .toast-dot { background: #f59e0b; }
+.toast.success .toast-dot { background: #10b981; }
+.toast-body { flex: 1; }
+.toast-title { font-weight: 600; font-size: 14px; }
+.toast-msg { font-size: 13px; color: #cbd5e1; line-height: 1.5; margin-top: 2px; }
+.toast-close { cursor: pointer; background: none; border: none; color: #9ca3af; font-size: 16px; line-height: 1; padding: 0; }
+.toast-close:hover { color: #fff; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+/* --- AI confidence bar --- */
+.conf-wrap { margin: 8px 0; }
+.conf-lbl { font-size: 11px; color: #8B98A5; margin-bottom: 3px; }
+.conf-bar { height: 8px; background: #0f1826; border-radius: 4px; overflow: hidden; }
+.conf-fill { height: 100%; background: #00C896; }
+
+/* --- Loading bar + inline "why" --- */
+.loading-bar { position: fixed; top: 0; left: 0; height: 3px; width: 100%; background: #0f1826; overflow: hidden; z-index: 10000; }
+.loading-bar::after { content: ""; position: absolute; left: -40%; width: 40%; height: 100%; background: #00C896; animation: load-move 1.1s ease-in-out infinite; }
+@keyframes load-move { from { left: -40%; } to { left: 100%; } }
+.choice-block { margin-bottom: 6px; }
+.choice-block .choice-row { margin-bottom: 0; }
+.vuln-why { font-size: 11px; color: #8B98A5; line-height: 1.5; margin: 3px 2px 0; }

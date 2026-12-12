@@ -1,6 +1,6 @@
 const API_BASE = "http://127.0.0.1:8000";
 
-let state = { sessionId: null, ranked: [], selectedHost: null, readonly: false };
+let state = { sessionId: null, ranked: [], selectedHost: null, readonly: false, attempts: [] };
 const BRUTE_SERVICES = ["ssh", "ftp", "mysql", "postgresql", "postgres", "telnet", "smb", "microsoft-ds"];
 let network = null, gNodes = null, gEdges = null;
 
@@ -16,9 +16,113 @@ function sevClass(sev) {
     return "sev-unknown";
 }
 
+// ---------- Toast notifications ----------
+function ensureToastContainer() {
+    let c = document.getElementById("toast-container");
+    if (!c) { c = document.createElement("div"); c.id = "toast-container"; document.body.appendChild(c); }
+    return c;
+}
+
+function showToast(type, title, message, timeout = 7000) {
+    const el = document.createElement("div");
+    el.className = "toast " + type;
+    el.innerHTML = `
+        <div class="toast-dot"></div>
+        <div class="toast-body">
+            <div class="toast-title">${esc(title)}</div>
+            ${message ? `<div class="toast-msg">${esc(message)}</div>` : ""}
+        </div>
+        <button class="toast-close" title="Dismiss" aria-label="Dismiss">&times;</button>`;
+    el.querySelector(".toast-close").onclick = () => el.remove();
+    ensureToastContainer().appendChild(el);
+    if (timeout) setTimeout(() => el.remove(), timeout);
+}
+
+function showError(title, message)   { showToast("error", title, message, 9000); }
+function showSuccess(title, message) { showToast("success", title, message, 5000); }
+
+// ---------- Friendly error copy (edit all wording here in one place) ----------
+function describeFailure(res) {
+    if (!res) return { title: "Can't reach Pentivo", message: "The backend isn't responding. Make sure it's running and try again." };
+    const s = res.status;
+    if (s === 503) return { title: "Scan engine offline", message: "The engine didn't respond. Make sure it's running, then retry." };
+    if (s === 504) return { title: "Request timed out", message: "This took too long. Try again, or scan fewer hosts at once." };
+    if (s === 403) return { title: "Target not allowed", message: "That target isn't in the authorized scope for testing." };
+    if (s === 400) return { title: "Invalid request", message: "Something about that request wasn't valid. Check your input and try again." };
+    if (s >= 500) return { title: "Something went wrong", message: "The server hit an unexpected error. Try again in a moment." };
+    return { title: "Request failed", message: "Please try again." };
+}
+
+// returns true (and shows a toast) if the response is an error — use right after a fetch
+function failedResponse(res) {
+    if (res.ok) return false;
+    const info = describeFailure(res);
+    showError(info.title, info.message);
+    return true;
+}
+
+// use inside a catch block (network error / backend down)
+function networkError() {
+    showError("Can't reach Pentivo", "The backend isn't responding. Make sure it's running and try again.");
+}
+
+// show/hide an indeterminate top loading bar and disable the control buttons
+function setBusy(on) {
+    document.querySelectorAll(".controls button").forEach(b => b.disabled = on);
+    let bar = document.getElementById("loading-bar");
+    if (on && !bar) {
+        bar = document.createElement("div");
+        bar.id = "loading-bar";
+        bar.className = "loading-bar";
+        document.body.appendChild(bar);
+    } else if (!on && bar) {
+        bar.remove();
+    }
+}
+
+// ---------- Transparency log: record every attempt (success AND failure) ----------
+function logAttempt(type, target, label, outcome, outcomeClass) {
+    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    state.attempts.push({ time, type, target, label, outcome, outcomeClass });
+    renderAttempts();
+}
+
+function renderAttempts() {
+    const countEl = document.getElementById("attempts-count");
+    if (countEl) countEl.textContent = state.attempts.length;
+    const list = document.getElementById("attempts-list");
+    if (!list) return;
+    if (!state.attempts.length) { list.innerHTML = '<p class="muted">No attempts yet.</p>'; return; }
+    const icons = { success: "✅", fail: "❌", info: "◦" };
+    list.innerHTML = state.attempts.slice().reverse().map(a => `
+        <div class="attempt ${a.outcomeClass}">
+            <div class="attempt-dot">${icons[a.outcomeClass] || "◦"}</div>
+            <div class="attempt-body">
+                <div class="attempt-title">${esc(a.type)} — ${esc(a.label)}</div>
+                <div class="attempt-meta">Target: ${esc(a.target)} · ${esc(a.outcome)}</div>
+                <div class="attempt-time">${esc(a.time)}</div>
+            </div>
+        </div>`).join("");
+}
+
+function toggleAttempts() {
+    const d = document.getElementById("attempts-drawer");
+    if (d) d.classList.toggle("open");
+}
+
+function looksLikeTarget(t) {
+    const m = t.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+    if (!m) return false;
+    for (let i = 1; i <= 4; i++) { if (+m[i] > 255) return false; }
+    if (m[5] !== undefined && +m[5] > 32) return false;
+    return true;
+}
+
 async function runRecon() {
     const target = document.getElementById("target-input").value.trim();
-    if (!target) { setStatus("Enter a target IP first."); return; }
+    if (!target) { showError("No target", "Enter a target IP or network first."); return; }
+    if (!looksLikeTarget(target)) { showError("Invalid target", "Enter a valid IP or network, e.g. 192.168.1.0/24."); return; }
+    setBusy(true);
     setStatus("Running recon on " + target + "... this can take a few minutes (the AI assesses each vulnerability).");
     try {
         const res = await fetch(`${API_BASE}/recon`, {
@@ -26,21 +130,26 @@ async function runRecon() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ target_range: target }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (failedResponse(res)) { setStatus("Recon failed."); return; }
         const data = await res.json();
-        if (data.status === "failed") { setStatus("Recon failed: " + (data.error || "unknown")); return; }
+        if (data.status === "failed") { showError("Recon failed", data.error || "Unknown error"); setStatus("Recon failed."); return; }
         state.sessionId = data.session_id;
         state.ranked = data.ranked || [];
         state.readonly = false;
         state.selectedHost = null;
+        state.attempts = []; renderAttempts();
         document.getElementById("session-label").textContent =
             "Session #" + data.session_id + " · " + state.ranked.length + " findings · recon only (no execution)";
         buildTree(); renderSummary();
         initGraph();
         clearDecision();
         setStatus("Recon complete: " + state.ranked.length + " findings ranked. Select a host from the tree.");
+        showSuccess("Recon finished", state.ranked.length + " findings. Pick a host to continue.");
     } catch (e) {
-        setStatus("Recon error: " + e.message + " (is the backend running?)");
+        networkError();
+        setStatus("Recon failed.");
+    } finally {
+        setBusy(false);
     }
 }
 
@@ -48,11 +157,13 @@ async function loadLatestSession() {
     setStatus("Loading latest session...");
     try {
         const res = await fetch(`${API_BASE}/sessions`);
+        if (failedResponse(res)) { setStatus("Couldn't load sessions."); return; }
         const data = await res.json();
         const sessions = data.sessions || [];
         if (!sessions.length) { setStatus("No sessions yet. Run recon first."); return; }
         const sid = sessions[0].id;
         const fres = await fetch(`${API_BASE}/sessions/${sid}/findings`);
+        if (failedResponse(fres)) { setStatus("Couldn't load findings."); return; }
         const fdata = await fres.json();
         const findings = (fdata.findings || []).map(f => ({ ...f, ready_to_execute: !!f.ready_to_execute, exploit_info: null }));
         state.sessionId = sid; state.ranked = findings; state.readonly = true; state.selectedHost = null;
@@ -61,7 +172,8 @@ async function loadLatestSession() {
         buildTree(); renderSummary(); initGraph(); clearDecision();
         setStatus("Loaded " + findings.length + " findings (read-only — run a new recon to exploit).");
     } catch (e) {
-        setStatus("Error: " + e.message + " (is the backend running?)");
+        networkError();
+        setStatus("Couldn't load session.");
     }
 }
 
@@ -155,11 +267,15 @@ function renderDecision(host) {
     vulns.forEach(v => {
         const canExploit = v.ready_to_execute && v.exploit_info && !state.readonly;
         const btn = canExploit ? `<button class="exploit-btn sm" onclick="exploitVuln(${v._idx})">Exploit</button>` : `<span class="badge notready">no module</span>`;
-        html += `<div class="choice-row">
+        const why = [];
+        if (v.mitre && v.mitre.id) why.push(v.mitre.id + (v.mitre.name ? " · " + v.mitre.name : ""));
+        if (v.reasoning) { let r = String(v.reasoning); if (r.length > 160) r = r.slice(0, 160) + "…"; why.push(r); }
+        const whyHtml = why.length ? `<div class="vuln-why">🧠 ${esc(why.join(" — "))}</div>` : "";
+        html += `<div class="choice-block"><div class="choice-row">
             <div><span class="cve">${v.cve_id || ""}</span>
             <span class="badge ${sevClass(v.ai_severity || v.severity)}">${v.ai_severity || v.severity || "?"}</span>
             <span class="prio">P:${v.priority_score != null ? v.priority_score : "?"}</span></div>
-            ${btn}</div>`;
+            ${btn}</div>${whyHtml}</div>`;
     });
         const svcMap = {};
     vulns.forEach(v => {
@@ -213,14 +329,14 @@ async function getAIRecommendation(host, candidates) {
         <div class="reco-cve">${chosen.cve_id} · ${esc(chosen.product)}</div>
         <div class="reco-mod">${esc(chosen.exploit_info.module)}</div>
         <div class="reco-reason">${esc(reason)}</div>
-        ${chosen.confidence != null ? '<div class="reco-reason">AI confidence: ' + Math.round(chosen.confidence * 100) + '%</div>' : ''}
+        ${chosen.confidence != null ? '<div class="conf-wrap"><div class="conf-lbl">AI confidence: ' + Math.round(chosen.confidence * 100) + '%</div><div class="conf-bar"><div class="conf-fill" style="width:' + Math.round(chosen.confidence * 100) + '%"></div></div></div>' : ''}
         <button class="exploit-btn" onclick="exploitVuln(${chosen._idx})">⚡ Exploit this</button>`;
 }
 
 async function exploitVuln(idx) {
     const item = state.ranked[idx];
     if (!item) return;
-    if (!item.exploit_info) { setStatus("This vulnerability has no module."); return; }
+    if (!item.exploit_info) { showError("No module", "This vulnerability has no mapped exploit module."); return; }
     document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
     appendLog(`<div class="log-item running">⏳ Exploiting ${item.cve_id} on ${item.host}...</div>`);
     setStatus("Exploiting " + item.cve_id + " on " + item.host + "...");
@@ -233,20 +349,25 @@ async function exploitVuln(idx) {
                 cve_id: item.cve_id, ranked: state.ranked, current_index: idx,
             }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (failedResponse(res)) { setStatus("Execution failed."); return; }
         const data = await res.json();
         renderResult(item, data);
         updateGraphAfterExploit(item, data);
-                const er = data.execution_result || {};
+        const er = data.execution_result || {};
         if (er.session_created && er.session_id != null) {
             appendLog(`<div class="post-ex-bar">
                 <button class="exploit-btn sm" onclick="postExploit('${er.session_id}', '${item.host}')">🔎 Gather intel (post-exploit)</button>
             </div>`);
         }
+        const ra = data.analysis || {};
+        let oc = "fail", ot = ra.status || "failed";
+        if (ra.status === "success") { oc = "success"; ot = ra.is_root ? "Root shell" : "Shell (user)"; }
+        else if (ra.status === "completed_no_session") { oc = "info"; ot = "Executed (no session)"; }
+        logAttempt("Exploit", item.host, item.cve_id, ot, oc);
         setStatus("Finished exploiting " + item.cve_id + ".");
     } catch (e) {
-        appendLog(`<div class="log-item fail">❌ Error: ${e.message}</div>`);
-        setStatus("Execution error: " + e.message);
+        networkError();
+        setStatus("Execution failed.");
     } finally {
         document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false);
     }
@@ -260,21 +381,24 @@ async function bruteForce(service, port, host) {
         const res = await fetch(`${API_BASE}/bruteforce`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ target: host, service: service, port: port }),
+            body: JSON.stringify({ target: host, service: service, port: port, scan_session_id: state.sessionId }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (failedResponse(res)) { setStatus("Brute force failed."); return; }
         const data = await res.json();
         if (data.success && (data.credentials || []).length) {
             const creds = data.credentials.map(c => esc(c)).join(", ");
             appendLog(`<div class="log-item root"><div class="log-title">🔑 Credentials found — ${esc(service)}</div><div class="mono">${creds}</div></div>`);
             setStatus("Found credentials on " + service + ".");
+            showSuccess("Credentials found", service + " — " + (data.credentials.length) + " valid login(s).");
+            logAttempt("Brute force", host, service, "Credentials found", "success");
         } else {
             appendLog(`<div class="log-item fail"><div class="log-title">🔒 No credentials found — ${esc(service)}</div></div>`);
             setStatus("No credentials found on " + service + ".");
+            logAttempt("Brute force", host, service, "No credentials", "fail");
         }
     } catch (e) {
-        appendLog(`<div class="log-item fail">❌ Error: ${e.message}</div>`);
-        setStatus("Brute force error: " + e.message);
+        networkError();
+        setStatus("Brute force failed.");
     } finally {
         document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false);
     }
@@ -354,8 +478,14 @@ function updateGraphAfterExploit(item, data) {
 }
 
 function exportSession() {
-    if (!state.sessionId) { setStatus("No session — run recon first."); return; }
+    if (!state.sessionId) { showError("No session", "Run recon first."); return; }
     window.open(`${API_BASE}/sessions/${state.sessionId}/export`, "_blank");
+}
+
+function viewReport(lang) {
+    if (!state.sessionId) { showError("No session", "Run recon first to generate a report."); return; }
+    const q = lang === "en" ? "?lang=en" : "";
+    window.open(`${API_BASE}/sessions/${state.sessionId}/report${q}`, "_blank");
 }
 
 async function killSwitch() {
@@ -363,10 +493,14 @@ async function killSwitch() {
     setStatus("Stopping all sessions...");
     try {
         const res = await fetch(`${API_BASE}/kill`, { method: "POST" });
+        if (failedResponse(res)) { setStatus("Kill failed."); return; }
         const data = await res.json();
-        setStatus("Stopped " + (data.killed_sessions || []).length + " session(s).");
+        const n = (data.killed_sessions || []).length;
+        setStatus("Stopped " + n + " session(s).");
+        showSuccess("Kill switch", "Stopped " + n + " active session(s).");
     } catch (e) {
-        setStatus("Kill error: " + e.message);
+        networkError();
+        setStatus("Kill failed.");
     }
 }
 
@@ -378,15 +512,17 @@ async function postExploit(sessionId, host) {
         const res = await fetch(`${API_BASE}/postexploit`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ session_id: sessionId, target: host }),
+            body: JSON.stringify({ session_id: sessionId, target: host, scan_session_id: state.sessionId }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (failedResponse(res)) { setStatus("Post-exploit failed."); return; }
         const data = await res.json();
         renderPostExploit(host, data);
+        if (data.success) logAttempt("Post-exploit", host, "session " + sessionId, data.is_root ? "Root — intel gathered" : "Intel gathered", data.is_root ? "success" : "info");
+        else logAttempt("Post-exploit", host, "session " + sessionId, "Failed", "fail");
         setStatus("Post-exploitation on " + host + " done.");
     } catch (e) {
-        appendLog(`<div class="log-item fail">❌ Post-exploit error: ${e.message}</div>`);
-        setStatus("Post-exploit error: " + e.message);
+        networkError();
+        setStatus("Post-exploit failed.");
     }
 }
 

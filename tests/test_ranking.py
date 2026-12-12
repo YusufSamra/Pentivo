@@ -36,3 +36,10 @@ def test_ranking_is_deterministic():
     first = rank_assessments(items)["ranked"]
     second = rank_assessments(items)["ranked"]
     assert [x["priority_score"] for x in first] == [x["priority_score"] for x in second]
+
+
+def test_module_presence_raises_priority():
+    # identical inputs, only difference is whether a real exploit module exists
+    mapped = rank_assessments([_item("CVE-2011-2523")])["ranked"][0]
+    unmapped = rank_assessments([_item("CVE-9999-0000")])["ranked"][0]
+    assert mapped["priority_score"] > unmapped["priority_score"]

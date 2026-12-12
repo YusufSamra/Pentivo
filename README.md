@@ -169,8 +169,3 @@ This tool is for **authorized, ethical security testing in controlled environmen
 Running it against systems you do not own or have explicit written permission to test is illegal.
 The author assumes no liability for misuse.
 
----
-
-## 👤 Author
-
-**Yusuf Samra** — graduation project.
