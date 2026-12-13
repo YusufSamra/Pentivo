@@ -1,19 +1,75 @@
 import os
+import re
 import json
 from dotenv import load_dotenv
 from langchain_ollama import OllamaLLM
 
 load_dotenv()
 
-from backend.config import OLLAMA_URL, OLLAMA_MODEL
-
-llm = OllamaLLM(
-    model=OLLAMA_MODEL,
-    base_url=OLLAMA_URL,
-    format="json",
-    temperature=0.1,
-    client_kwargs={"timeout": 90},
+from backend.config import (
+    OLLAMA_URL, OLLAMA_MODEL,
+    AI_MODE, AZURE_ENDPOINT, AZURE_API_KEY, AZURE_DEPLOYMENT, AZURE_API_VERSION,
 )
+from ai_service.sanitizer import DataSanitizer
+
+
+def _build_llm():
+    """Pick the AI backend from config:
+    - "local"  -> Ollama on your own machine
+    - "azure"  -> Azure OpenAI (gpt-4.1-mini, student-credit path)"""
+    if AI_MODE == "azure":
+        from langchain_openai import AzureChatOpenAI  # imported only when used
+        return AzureChatOpenAI(
+            azure_endpoint=AZURE_ENDPOINT,
+            api_key=AZURE_API_KEY,
+            azure_deployment=AZURE_DEPLOYMENT,
+            api_version=AZURE_API_VERSION,
+            temperature=0.1,
+            timeout=90,
+        )
+    return OllamaLLM(
+        model=OLLAMA_MODEL,
+        base_url=OLLAMA_URL,
+        format="json",
+        temperature=0.1,
+        client_kwargs={"timeout": 90},
+    )
+
+
+llm = _build_llm()
+
+
+def _invoke(prompt: str) -> str:
+    """Call the active LLM and always return a plain string.
+    In azure mode the prompt is sanitized on the way out and the answer is restored,
+    so real target IPs / hostnames / secrets never leave this machine."""
+    if AI_MODE == "azure":
+        san = DataSanitizer()
+        out = llm.invoke(san.mask(prompt))
+        text = getattr(out, "content", out)       # ChatOpenAI returns a message object
+        if not isinstance(text, str):
+            text = str(text)
+        return san.unmask(text)
+    out = llm.invoke(prompt)
+    return out if isinstance(out, str) else getattr(out, "content", str(out))
+
+
+def _coerce_json(raw):
+    """Parse a JSON object from the model output, tolerating ```json fences or stray text
+    (cloud models sometimes wrap their JSON; local Ollama with format=json won't)."""
+    if not isinstance(raw, str):
+        raise ValueError("non-string LLM output")
+    s = raw.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z]*\n?", "", s).rstrip("`").strip()
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", s, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
 
 def build_vulnerability_prompt(context: dict) -> str:
     return f"""You are a cybersecurity risk analysis engine inside an automated penetration testing system.
@@ -51,7 +107,7 @@ def _normalize_label(value, allowed):
     return None
 
 
-_assessment_cache = {}   
+_assessment_cache = {}
 
 def assess_vulnerability(context: dict) -> dict:
     cve_id = context.get("cve_id")
@@ -62,13 +118,13 @@ def assess_vulnerability(context: dict) -> dict:
     prompt = build_vulnerability_prompt(context)
 
     try:
-        raw = llm.invoke(prompt)
+        raw = _invoke(prompt)
     except Exception as e:
         return {**context, "error": f"AI call failed: {e}"}
 
     try:
-        ai_result = json.loads(raw)
-    except json.JSONDecodeError:
+        ai_result = _coerce_json(raw)
+    except (ValueError, json.JSONDecodeError):
         return {**context, "error": "Failed to parse AI response as JSON", "raw_response": raw}
 
     ai_result["ai_severity"] = _normalize_label(
@@ -153,8 +209,8 @@ Respond with the JSON object only."""
     chosen, reason = None, ""
 
     try:
-        raw = llm.invoke(prompt)
-        result = json.loads(raw)
+        raw = _invoke(prompt)
+        result = _coerce_json(raw)
         chosen = result.get("chosen_cve")
         reason = result.get("reason", "")
     except Exception:

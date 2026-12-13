@@ -9,8 +9,17 @@ PENTIVO_KEY = os.getenv("PENTIVO_KEY", "change-me")
 ALLOWED_NETWORK_CIDR = os.getenv("ALLOWED_NETWORK_CIDR", "192.168.243.0/24")
 
 # --- AI Service ---
+# AI_MODE: "local" = Ollama, "azure" = Azure OpenAI
+AI_MODE = os.getenv("AI_MODE", "local").lower()
+
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
+
+
+AZURE_ENDPOINT = os.getenv("AZURE_ENDPOINT", "")
+AZURE_API_KEY = os.getenv("AZURE_API_KEY", "")
+AZURE_DEPLOYMENT = os.getenv("AZURE_DEPLOYMENT", "")
+AZURE_API_VERSION = os.getenv("AZURE_API_VERSION", "2024-10-21")
 
 # --- NVD ---
 NVD_API_KEY = os.getenv("NVD_API_KEY")
