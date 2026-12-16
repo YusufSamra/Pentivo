@@ -4,7 +4,7 @@ let state = { sessionId: null, ranked: [], selectedHost: null, readonly: false, 
 const BRUTE_SERVICES = ["ssh", "ftp", "mysql", "postgresql", "postgres", "telnet", "smb", "microsoft-ds"];
 let network = null, gNodes = null, gEdges = null;
 
-function setStatus(msg) { document.getElementById("status").textContent = msg; }
+function setStatus(msg) { const el = document.getElementById("status"); if (el) el.textContent = msg; }
 
 // access key for exploitation actions — asked once, kept for the session
 function apiKey() {
@@ -26,13 +26,28 @@ function sevClass(sev) {
     return "sev-unknown";
 }
 
-// ---------- Toast notifications ----------
+/* ========================= view navigation ========================= */
+function go(view) {
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
+    document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + view));
+    if (view === "attack" && network) { network.redraw(); network.fit(); }
+    if (view === "reports") loadSessionsTable();
+    if (view === "settings") loadSettings();
+}
+function toggleAsk() {
+    const p = document.getElementById("ask-panel");
+    if (!p) return;
+    const opening = !p.classList.contains("open");
+    p.classList.toggle("open");
+    if (opening) { const f = document.getElementById("ask-field"); if (f) f.focus(); }
+}
+
+/* ========================= toasts ========================= */
 function ensureToastContainer() {
     let c = document.getElementById("toast-container");
     if (!c) { c = document.createElement("div"); c.id = "toast-container"; document.body.appendChild(c); }
     return c;
 }
-
 function showToast(type, title, message, timeout = 7000) {
     const el = document.createElement("div");
     el.className = "toast " + type;
@@ -47,11 +62,9 @@ function showToast(type, title, message, timeout = 7000) {
     ensureToastContainer().appendChild(el);
     if (timeout) setTimeout(() => el.remove(), timeout);
 }
-
 function showError(title, message)   { showToast("error", title, message, 9000); }
 function showSuccess(title, message) { showToast("success", title, message, 5000); }
 
-// ---------- Friendly error copy (edit all wording here in one place) ----------
 function describeFailure(res) {
     if (!res) return { title: "Can't reach Pentivo", message: "The backend isn't responding. Make sure it's running and try again." };
     const s = res.status;
@@ -63,41 +76,31 @@ function describeFailure(res) {
     if (s >= 500) return { title: "Something went wrong", message: "The server hit an unexpected error. Try again in a moment." };
     return { title: "Request failed", message: "Please try again." };
 }
-
-// returns true (and shows a toast) if the response is an error — use right after a fetch
 function failedResponse(res) {
     if (res.ok) return false;
-    if (res.status === 401) { sessionStorage.removeItem("pentivo_key"); localStorage.removeItem("pentivo_key"); }    const info = describeFailure(res);
+    if (res.status === 401) { sessionStorage.removeItem("pentivo_key"); localStorage.removeItem("pentivo_key"); }
+    const info = describeFailure(res);
     showError(info.title, info.message);
     return true;
 }
-
-// use inside a catch block (network error / backend down)
 function networkError() {
     showError("Can't reach Pentivo", "The backend isn't responding. Make sure it's running and try again.");
 }
-
-// show/hide an indeterminate top loading bar and disable the control buttons
 function setBusy(on) {
-    document.querySelectorAll(".controls button").forEach(b => b.disabled = on);
+    const r = document.getElementById("btn-recon");
+    if (r) r.disabled = on;
+    document.querySelectorAll("button.ctl").forEach(b => b.disabled = on);
     let bar = document.getElementById("loading-bar");
-    if (on && !bar) {
-        bar = document.createElement("div");
-        bar.id = "loading-bar";
-        bar.className = "loading-bar";
-        document.body.appendChild(bar);
-    } else if (!on && bar) {
-        bar.remove();
-    }
+    if (on && !bar) { bar = document.createElement("div"); bar.id = "loading-bar"; bar.className = "loading-bar"; document.body.appendChild(bar); }
+    else if (!on && bar) { bar.remove(); }
 }
 
-// ---------- Transparency log: record every attempt (success AND failure) ----------
+/* ========================= transparency log ========================= */
 function logAttempt(type, target, label, outcome, outcomeClass) {
     const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     state.attempts.push({ time, type, target, label, outcome, outcomeClass });
     renderAttempts();
 }
-
 function renderAttempts() {
     const countEl = document.getElementById("attempts-count");
     if (countEl) countEl.textContent = state.attempts.length;
@@ -115,18 +118,10 @@ function renderAttempts() {
             </div>
         </div>`).join("");
 }
+function toggleAttempts() { const d = document.getElementById("attempts-drawer"); if (d) d.classList.toggle("open"); }
 
-function toggleAttempts() {
-    const d = document.getElementById("attempts-drawer");
-    if (d) d.classList.toggle("open");
-}
-
-// ---------- Custom wordlist drawer ----------
-function toggleWordlist() {
-    const d = document.getElementById("wordlist-drawer");
-    if (d) d.classList.toggle("open");
-}
-
+/* ========================= custom wordlist ========================= */
+function toggleWordlist() { const d = document.getElementById("wordlist-drawer"); if (d) d.classList.toggle("open"); }
 function updateWordlistPreview() {
     const el = document.getElementById("brute-seeds");
     if (!el) return;
@@ -143,9 +138,7 @@ function updateWordlistPreview() {
         ex.push(cap + "@123", n + "123");
     }
     const prev = document.getElementById("wl-preview");
-    if (prev) prev.innerHTML = ex.length
-        ? "Examples it will try: <span class='mono'>" + ex.slice(0, 4).map(esc).join(", ") + "</span>"
-        : "";
+    if (prev) prev.innerHTML = ex.length ? "Examples it will try: <span class='mono'>" + ex.slice(0, 4).map(esc).join(", ") + "</span>" : "";
 }
 
 function looksLikeTarget(t) {
@@ -156,16 +149,16 @@ function looksLikeTarget(t) {
     return true;
 }
 
+/* ========================= recon ========================= */
 async function runRecon() {
     const target = document.getElementById("target-input").value.trim();
     if (!target) { showError("No target", "Enter a target IP or network first."); return; }
     if (!looksLikeTarget(target)) { showError("Invalid target", "Enter a valid IP or network, e.g. 192.168.1.0/24."); return; }
     setBusy(true);
-    setStatus("Running recon on " + target + "... this can take a few minutes (the AI assesses each vulnerability).");
+    setStatus("Running recon on " + target + "… this can take a few minutes (the AI assesses each vulnerability).");
     try {
         const res = await fetch(`${API_BASE}/recon`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+            method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ target_range: target }),
         });
         if (failedResponse(res)) { setStatus("Recon failed."); return; }
@@ -176,60 +169,105 @@ async function runRecon() {
         state.readonly = false;
         state.selectedHost = null;
         state.attempts = []; renderAttempts();
-        document.getElementById("session-label").textContent =
-            "Session #" + data.session_id + " · " + state.ranked.length + " findings · recon only (no execution)";
-        buildTree(); renderSummary();
-        initGraph();
-        clearDecision();
-        setStatus("Recon complete: " + state.ranked.length + " findings ranked. Select a host from the tree.");
-        showSuccess("Recon finished", state.ranked.length + " findings. Pick a host to continue.");
+        buildTree(); renderSummary(); initGraph(); clearDecision();
+        setStatus("Recon complete: " + state.ranked.length + " findings ranked.");
+        showSuccess("Recon finished", state.ranked.length + " findings. Pick a host in Operation to continue.");
+        go("overview");
     } catch (e) {
-        networkError();
-        setStatus("Recon failed.");
+        networkError(); setStatus("Recon failed.");
     } finally {
         setBusy(false);
     }
 }
 
 async function loadLatestSession() {
-    setStatus("Loading latest session...");
+    setStatus("Loading latest session…");
     try {
         const res = await fetch(`${API_BASE}/sessions`);
         if (failedResponse(res)) { setStatus("Couldn't load sessions."); return; }
         const data = await res.json();
         const sessions = data.sessions || [];
-        if (!sessions.length) { setStatus("No sessions yet. Run recon first."); return; }
+        if (!sessions.length) { setStatus("No sessions yet. Run recon first."); showToast("info", "No sessions", "Run recon first."); return; }
         const sid = sessions[0].id;
         const fres = await fetch(`${API_BASE}/sessions/${sid}/findings`);
         if (failedResponse(fres)) { setStatus("Couldn't load findings."); return; }
         const fdata = await fres.json();
         const findings = (fdata.findings || []).map(f => ({ ...f, ready_to_execute: !!f.ready_to_execute, exploit_info: null }));
         state.sessionId = sid; state.ranked = findings; state.readonly = true; state.selectedHost = null;
-        document.getElementById("session-label").textContent =
-            "Session #" + sid + " · " + findings.length + " findings · (read-only)";
         buildTree(); renderSummary(); initGraph(); clearDecision();
         setStatus("Loaded " + findings.length + " findings (read-only — run a new recon to exploit).");
+        go("overview");
     } catch (e) {
-        networkError();
-        setStatus("Couldn't load session.");
+        networkError(); setStatus("Couldn't load session.");
     }
 }
 
+/* ========================= overview ========================= */
 function renderSummary() {
-    const el = document.getElementById("summary");
-    if (!el) return;
     const r = state.ranked;
-    if (!r.length) { el.innerHTML = ""; return; }
+    const sub = document.getElementById("session-label");
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    if (!r.length) {
+        if (sub) sub.textContent = "No active session yet — run recon to begin.";
+        ["kpi-hosts","kpi-findings","kpi-critical","kpi-ready","kpi-top"].forEach(i => set(i, "—"));
+        const tp = document.getElementById("top-paths");
+        if (tp) tp.innerHTML = '<tr><td colspan="8" class="empty">No findings yet. Run recon to populate the dashboard.</td></tr>';
+        return;
+    }
+    const sevOf = x => (x.ai_severity || x.severity || "").toLowerCase();
     const hosts = new Set(r.map(x => x.host || "unknown")).size;
     const ready = r.filter(x => x.ready_to_execute).length;
-    const critical = r.filter(x => (x.ai_severity || x.severity || "").toLowerCase() === "critical").length;
-    el.innerHTML = `
-        <div class="metric"><div class="m-num">${hosts}</div><div class="m-lbl">Hosts</div></div>
-        <div class="metric"><div class="m-num">${r.length}</div><div class="m-lbl">Findings</div></div>
-        <div class="metric"><div class="m-num" style="color:#E63946">${critical}</div><div class="m-lbl">Critical</div></div>
-        <div class="metric"><div class="m-num" style="color:#00C896">${ready}</div><div class="m-lbl">Ready</div></div>`;
+    const crit = r.filter(x => sevOf(x) === "critical").length;
+    const high = r.filter(x => sevOf(x) === "high").length;
+    const med = r.filter(x => sevOf(x) === "medium").length;
+    const low = r.filter(x => sevOf(x) === "low").length;
+    const sorted = r.slice().sort((a, b) => (b.priority_score || 0) - (a.priority_score || 0));
+    const top = sorted[0] || {};
+
+    set("kpi-hosts", hosts); set("kpi-findings", r.length);
+    set("kpi-critical", crit); set("kpi-ready", ready);
+    set("kpi-top", top.priority_score != null ? top.priority_score : "—");
+
+    if (sub) sub.textContent = "Session #" + (state.sessionId ?? "—") + " · " + r.length + " findings · " + (state.readonly ? "read-only" : "recon complete");
+
+    // posture bar
+    const total = Math.max(1, crit + high + med + low);
+    const bar = document.getElementById("posture-bar");
+    if (bar) bar.innerHTML =
+        `<span style="width:${crit/total*100}%;background:var(--crit)"></span>` +
+        `<span style="width:${high/total*100}%;background:var(--high)"></span>` +
+        `<span style="width:${med/total*100}%;background:var(--med)"></span>` +
+        `<span style="width:${low/total*100}%;background:var(--low)"></span>`;
+    const leg = document.getElementById("posture-legend");
+    if (leg) leg.innerHTML =
+        `<span><i style="background:var(--crit)"></i>${crit} Critical</span><span><i style="background:var(--high)"></i>${high} High</span>` +
+        `<span><i style="background:var(--med)"></i>${med} Medium</span><span><i style="background:var(--low)"></i>${low} Low</span>`;
+    const ptxt = document.getElementById("posture-txt");
+    if (ptxt) ptxt.innerHTML = ready + " of " + r.length + " findings are exploitable with an approved module." +
+        (top.cve_id ? ` The highest-priority path is <span class="mono" style="color:var(--ink)">${esc(top.cve_id)}</span> on <span class="mono" style="color:var(--ink)">${esc(top.host)}</span>.` : "");
+
+    // session card
+    set("sess-id", "#" + (state.sessionId ?? "—"));
+    set("sess-target", document.getElementById("target-input").value || "—");
+    set("sess-status", state.readonly ? "read-only" : "recon complete");
+    set("sess-findings", r.length);
+
+    // top exploitable paths
+    const tp = document.getElementById("top-paths");
+    if (tp) tp.innerHTML = sorted.slice(0, 12).map((v, i) => `
+        <tr>
+            <td><span class="rank-pill">${i + 1}</span></td>
+            <td><span class="cve">${esc(v.cve_id || "")}</span> <span style="color:var(--ink-3);font-size:12px">${esc(v.product || "")} ${esc(v.version || "")}</span></td>
+            <td><span class="host">${esc(v.host || "unknown")}</span></td>
+            <td><span class="badge ${sevClass(v.ai_severity || v.severity)}">${esc(v.ai_severity || v.severity || "?")}</span></td>
+            <td>${v.mitre && v.mitre.id ? '<span class="badge mitre">' + esc(v.mitre.id) + '</span>' : '<span style="color:var(--ink-3)">—</span>'}</td>
+            <td class="mono" style="color:var(--med);font-weight:600">${v.priority_score != null ? v.priority_score : "?"}</td>
+            <td>${v.ready_to_execute ? '<span class="badge ready">● Ready</span>' : '<span class="badge notready">recon only</span>'}</td>
+            <td><button class="btn btn-ghost btn-sm" onclick="go('operation');selectHost('${esc(v.host || "unknown")}')">Open</button></td>
+        </tr>`).join("");
 }
 
+/* ========================= tree ========================= */
 function groupByHost(items) {
     const hosts = {};
     items.forEach((it, idx) => {
@@ -241,19 +279,18 @@ function groupByHost(items) {
     });
     return hosts;
 }
-
 function buildTree() {
     const pane = document.getElementById("tree");
     const hosts = groupByHost(state.ranked);
     const hostKeys = Object.keys(hosts);
-    if (!hostKeys.length) { pane.innerHTML = '<p class="muted">No results.</p>'; return; }
+    if (!hostKeys.length) { pane.innerHTML = '<p class="muted">Run recon to see the network.</p>'; return; }
     let html = "";
     hostKeys.forEach(h => {
         const svcs = hosts[h];
         let vulnCount = 0;
         Object.values(svcs).forEach(s => vulnCount += s.vulns.length);
         html += `<div class="host-node" id="tree-host-${cssId(h)}" onclick="selectHost('${h}')">
-            <span class="host-ip">🖥️ ${h}</span><span class="muted"> · ${vulnCount} vulns</span></div>`;
+            <span class="host-ip">${h}</span><span class="muted"> · ${vulnCount} vulns</span></div>`;
         Object.values(svcs).forEach(s => {
             html += `<div class="service-line">${s.port}/${s.protocol} · ${esc(s.service)} ${esc(s.product)} ${esc(s.version)}</div>`;
             s.vulns.sort((a, b) => (b.priority_score || 0) - (a.priority_score || 0));
@@ -273,9 +310,8 @@ function buildTree() {
 }
 
 function clearDecision() {
-    document.getElementById("decision").innerHTML = '<p class="muted">Select a host from the tree to see the AI\'s recommendation and begin.</p>';
+    document.getElementById("decision").innerHTML = '<p class="muted">Select a host from the network tree to see the Mind\'s recommendation and begin.</p>';
 }
-
 function selectHost(host) {
     state.selectedHost = host;
     document.querySelectorAll(".host-node").forEach(n => n.classList.remove("active"));
@@ -284,7 +320,6 @@ function selectHost(host) {
     highlightGraphHost(host);
     renderDecision(host);
 }
-
 function hostVulns(host) {
     return state.ranked.map((it, idx) => ({ ...it, _idx: idx }))
         .filter(it => (it.host || "unknown") === host)
@@ -295,27 +330,25 @@ function renderDecision(host) {
     const vulns = hostVulns(host);
     const pane = document.getElementById("decision");
     if (!vulns.length) { pane.innerHTML = '<p class="muted">No vulnerabilities for this host.</p>'; return; }
-
     const ready = vulns.filter(v => v.ready_to_execute && v.exploit_info);
 
-    let html = `<div class="sel-host">Decision — ${host}</div>`;
-    html += `<div id="reco-box" class="reco"><div class="reco-label">🧠 AI is choosing the best vulnerability...</div></div>`;
-
-    html += `<div class="choices-label">All vulnerabilities on this host (pick yourself):</div>`;
+    let html = `<div class="sel-host">${host}</div>`;
+    html += `<div id="reco-box" class="reco"><div class="reco-label">◆ The Mind is choosing the best vulnerability…</div></div>`;
+    html += `<div class="choices-label">All vulnerabilities on this host (pick yourself)</div>`;
     vulns.forEach(v => {
         const canExploit = v.ready_to_execute && v.exploit_info && !state.readonly;
         const btn = canExploit ? `<button class="exploit-btn sm" onclick="exploitVuln(${v._idx})">Exploit</button>` : `<span class="badge notready">no module</span>`;
         const why = [];
         if (v.mitre && v.mitre.id) why.push(v.mitre.id + (v.mitre.name ? " · " + v.mitre.name : ""));
         if (v.reasoning) { let r = String(v.reasoning); if (r.length > 160) r = r.slice(0, 160) + "…"; why.push(r); }
-        const whyHtml = why.length ? `<div class="vuln-why">🧠 ${esc(why.join(" — "))}</div>` : "";
+        const whyHtml = why.length ? `<div class="vuln-why">◆ ${esc(why.join(" — "))}</div>` : "";
         html += `<div class="choice-block"><div class="choice-row">
             <div><span class="cve">${v.cve_id || ""}</span>
             <span class="badge ${sevClass(v.ai_severity || v.severity)}">${v.ai_severity || v.severity || "?"}</span>
             <span class="prio">P:${v.priority_score != null ? v.priority_score : "?"}</span></div>
             ${btn}</div>${whyHtml}</div>`;
     });
-        const svcMap = {};
+    const svcMap = {};
     vulns.forEach(v => {
         const s = (v.service || "").toLowerCase();
         if (BRUTE_SERVICES.includes(s)) {
@@ -325,50 +358,42 @@ function renderDecision(host) {
     });
     const bruteSvcs = Object.values(svcMap);
     if (bruteSvcs.length && !state.readonly) {
-        html += `<div class="choices-label">Credential attacks (brute force):</div>`;
+        html += `<div class="choices-label">Credential attacks (brute force)</div>`;
         bruteSvcs.forEach(s => {
             html += `<div class="choice-row">
                 <div><span class="cve">${esc(s.service)}</span> <span class="muted">:${s.port}</span></div>
-                <button class="exploit-btn sm" style="background:#8854d0" onclick="bruteForce('${esc(s.service)}', ${s.port}, '${host}')">Brute force</button>
+                <button class="exploit-btn sm" style="background:var(--mind)" onclick="bruteForce('${esc(s.service)}', ${s.port}, '${host}')">Brute force</button>
             </div>`;
         });
     }
-
     html += `<div id="result-log"></div>`;
     pane.innerHTML = html;
 
-    if (ready.length && !state.readonly) {
-        getAIRecommendation(host, ready);
-    } else {
-        document.getElementById("reco-box").innerHTML =
-            state.readonly
-              ? '<span class="muted">Read-only — run a new recon to exploit.</span>'
-              : '<span class="muted">No exploitable vulnerability for this host.</span>';
-    }
+    if (ready.length && !state.readonly) getAIRecommendation(host, ready);
+    else document.getElementById("reco-box").innerHTML = state.readonly
+        ? '<span class="muted">Read-only — run a new recon to exploit.</span>'
+        : '<span class="muted">No exploitable vulnerability for this host.</span>';
 }
 
 async function getAIRecommendation(host, candidates) {
     const box = document.getElementById("reco-box");
-    let chosen = candidates[0];
-    let reason = "Highest priority";
+    let chosen = candidates[0], reason = "Highest priority";
     try {
         const res = await fetch(`${API_BASE}/recommend`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+            method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ candidates: candidates }),
         });
         const data = await res.json();
         const match = candidates.find(c => c.cve_id === data.chosen_cve);
         if (match) { chosen = match; reason = data.reason || reason; }
-    } catch (e) {
-    }
+    } catch (e) {}
     box.innerHTML = `
-        <div class="reco-label">🧠 AI chose to start with</div>
+        <div class="reco-label">◆ The Mind recommends</div>
         <div class="reco-cve">${chosen.cve_id} · ${esc(chosen.product)}</div>
         <div class="reco-mod">${esc(chosen.exploit_info.module)}</div>
         <div class="reco-reason">${esc(reason)}</div>
         ${chosen.confidence != null ? '<div class="conf-wrap"><div class="conf-lbl">AI confidence: ' + Math.round(chosen.confidence * 100) + '%</div><div class="conf-bar"><div class="conf-fill" style="width:' + Math.round(chosen.confidence * 100) + '%"></div></div></div>' : ''}
-        <button class="exploit-btn" onclick="exploitVuln(${chosen._idx})">⚡ Exploit this</button>`;
+        <button class="exploit-btn" onclick="exploitVuln(${chosen._idx})">▸ Exploit this</button>`;
 }
 
 async function exploitVuln(idx) {
@@ -376,12 +401,11 @@ async function exploitVuln(idx) {
     if (!item) return;
     if (!item.exploit_info) { showError("No module", "This vulnerability has no mapped exploit module."); return; }
     document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
-    appendLog(`<div class="log-item running">⏳ Exploiting ${item.cve_id} on ${item.host}...</div>`);
-    setStatus("Exploiting " + item.cve_id + " on " + item.host + "...");
+    appendLog(`<div class="log-item running">⏳ Exploiting ${item.cve_id} on ${item.host}…</div>`);
+    setStatus("Exploiting " + item.cve_id + " on " + item.host + "…");
     try {
         const res = await fetch(`${API_BASE}/exploit`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({
                 session_id: state.sessionId, target: item.host, exploit_info: item.exploit_info,
                 cve_id: item.cve_id, ranked: state.ranked, current_index: idx,
@@ -393,9 +417,7 @@ async function exploitVuln(idx) {
         updateGraphAfterExploit(item, data);
         const er = data.execution_result || {};
         if (er.session_created && er.session_id != null) {
-            appendLog(`<div class="post-ex-bar">
-                <button class="exploit-btn sm" onclick="postExploit('${er.session_id}', '${item.host}')">🔎 Gather intel (post-exploit)</button>
-            </div>`);
+            appendLog(`<div class="post-ex-bar"><button class="exploit-btn sm" onclick="postExploit('${er.session_id}', '${item.host}')">🔎 Gather intel (post-exploit)</button></div>`);
         }
         const ra = data.analysis || {};
         let oc = "fail", ot = ra.status || "failed";
@@ -404,8 +426,7 @@ async function exploitVuln(idx) {
         logAttempt("Exploit", item.host, item.cve_id, ot, oc);
         setStatus("Finished exploiting " + item.cve_id + ".");
     } catch (e) {
-        networkError();
-        setStatus("Execution failed.");
+        networkError(); setStatus("Execution failed.");
     } finally {
         document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false);
     }
@@ -414,13 +435,12 @@ async function exploitVuln(idx) {
 async function bruteForce(service, port, host) {
     const seedsEl = document.getElementById("brute-seeds");
     const seeds = seedsEl ? seedsEl.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean) : [];
-    appendLog(`<div class="log-item running">⏳ Brute forcing ${esc(service)} on ${host}:${port}${seeds.length ? " (+" + seeds.length + " custom words)" : ""}...</div>`);
-    setStatus("Brute forcing " + service + " on " + host + "...");
+    appendLog(`<div class="log-item running">⏳ Brute forcing ${esc(service)} on ${host}:${port}${seeds.length ? " (+" + seeds.length + " custom words)" : ""}…</div>`);
+    setStatus("Brute forcing " + service + " on " + host + "…");
     document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
     try {
         const res = await fetch(`${API_BASE}/bruteforce`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({ target: host, service: service, port: port, scan_session_id: state.sessionId, seeds: seeds }),
         });
         if (failedResponse(res)) { setStatus("Brute force failed."); return; }
@@ -428,22 +448,18 @@ async function bruteForce(service, port, host) {
         if (data.success && (data.credentials || []).length) {
             const creds = data.credentials.map(c => esc(c)).join(", ");
             appendLog(`<div class="log-item root"><div class="log-title">🔑 Credentials found — ${esc(service)}</div><div class="mono">${creds}</div></div>`);
-            setStatus("Found credentials on " + service + ".");
-            showSuccess("Credentials found", service + " — " + (data.credentials.length) + " valid login(s).");
+            setStatus("Found credentials on " + service + "."); showSuccess("Credentials found", service + " — " + data.credentials.length + " valid login(s).");
             logAttempt("Brute force", host, service, "Credentials found", "success");
         } else {
             appendLog(`<div class="log-item fail"><div class="log-title">🔒 No credentials found — ${esc(service)}</div></div>`);
-            setStatus("No credentials found on " + service + ".");
-            logAttempt("Brute force", host, service, "No credentials", "fail");
+            setStatus("No credentials found on " + service + "."); logAttempt("Brute force", host, service, "No credentials", "fail");
         }
     } catch (e) {
-        networkError();
-        setStatus("Brute force failed.");
+        networkError(); setStatus("Brute force failed.");
     } finally {
         document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false);
     }
 }
-
 
 function appendLog(html) { const log = document.getElementById("result-log"); if (log) log.insertAdjacentHTML("beforeend", html); }
 
@@ -464,93 +480,134 @@ function renderResult(item, data) {
     appendLog(`<div class="log-item ${cls}"><div class="log-title">${title} — ${item.cve_id}</div>${body}${next}</div>`);
 }
 
+/* ========================= graph (vis-network, themed) ========================= */
 function initGraph() {
+    const host_el = document.getElementById("graph");
+    if (!host_el || typeof vis === "undefined") return;
     const hosts = [...new Set(state.ranked.map(it => it.host || "unknown"))];
-    const nodes = [{ id: "attacker", label: "Pentivo\n(Attacker)", color: "#00C896", shape: "box", font: { color: "#052e24" } }];
+    const nodes = [{ id: "attacker", label: "Pentivo\n(attacker)", shape: "box",
+        color: { background: "#0A0E1A", border: "#00C896" }, font: { color: "#7FEAD0", face: "monospace" }, borderWidth: 2 }];
     const edges = [];
     hosts.forEach(h => {
-        nodes.push({ id: "host-" + h, label: h, color: { background: "#1F2937", border: "#374151" }, font: { color: "#fff" }, shape: "box" });
-        edges.push({ from: "attacker", to: "host-" + h, color: "#374151" });
+        nodes.push({ id: "host-" + h, label: h, shape: "box",
+            color: { background: "#16223A", border: "#4A5870" }, font: { color: "#E8EFF9", face: "monospace" } });
+        edges.push({ from: "attacker", to: "host-" + h, color: { color: "#2a3c5c" } });
     });
     gNodes = new vis.DataSet(nodes);
     gEdges = new vis.DataSet(edges);
     const options = {
-        physics: { stabilization: true, barnesHut: { gravitationalConstant: -8000, springLength: 140 } },
-        nodes: { borderWidth: 2 }, edges: { smooth: true, arrows: "to" }, interaction: { hover: true },
+        physics: { stabilization: true, barnesHut: { gravitationalConstant: -8000, springLength: 150 } },
+        nodes: { borderWidth: 2, shapeProperties: { borderRadius: 6 }, margin: 10 },
+        edges: { smooth: true, arrows: "to", width: 1.4 },
+        interaction: { hover: true },
     };
-    network = new vis.Network(document.getElementById("graph"), { nodes: gNodes, edges: gEdges }, options);
-    network.on("click", params => {
-        if (params.nodes.length && params.nodes[0].startsWith("host-")) selectHost(params.nodes[0].slice(5));
-    });
+    network = new vis.Network(host_el, { nodes: gNodes, edges: gEdges }, options);
+    network.on("click", params => { if (params.nodes.length && String(params.nodes[0]).startsWith("host-")) selectHost(params.nodes[0].slice(5)); });
 }
-
 function highlightGraphHost(host) {
     if (!gNodes) return;
-    gNodes.forEach(n => {
-        if (!n.id.startsWith("host-")) return;
-        gNodes.update({ id: n.id, borderWidth: n.id === "host-" + host ? 4 : 2 });
-    });
+    gNodes.forEach(n => { if (!String(n.id).startsWith("host-")) return; gNodes.update({ id: n.id, borderWidth: n.id === "host-" + host ? 4 : 2 }); });
 }
-
 function updateGraphAfterExploit(item, data) {
     if (!gNodes) return;
     const a = data.analysis || {};
     const hostId = "host-" + item.host;
     const vulnId = "vuln-" + item.host + "-" + item.cve_id;
     if (a.status === "success") {
-        const color = a.is_root ? "#FCBF49" : "#F77F00";
-        gNodes.update({ id: hostId, color: { background: "#3b1f1f", border: color }, borderWidth: 4, label: item.host + (a.is_root ? "\n[ROOT]" : "\n[shell]") });
-        if (!gNodes.get(vulnId)) {
-            gNodes.add({ id: vulnId, label: item.cve_id + (item.mitre ? "\n" + item.mitre.id : ""), shape: "dot", size: 16, color: color, font: { color: "#fff", size: 11 } });
-            gEdges.add({ from: hostId, to: vulnId, color: color });
-        }
+        const color = a.is_root ? "#F5C542" : "#FF8A3D";
+        gNodes.update({ id: hostId, color: { background: "#1B2942", border: color }, borderWidth: 4, label: item.host + (a.is_root ? "\n[ROOT]" : "\n[shell]") });
+        if (!gNodes.get(vulnId)) { gNodes.add({ id: vulnId, label: item.cve_id + (item.mitre ? "\n" + item.mitre.id : ""), shape: "dot", size: 14, color: color, font: { color: "#E8EFF9", size: 11 } }); gEdges.add({ from: hostId, to: vulnId, color: { color: color } }); }
     } else if (a.status === "completed_no_session") {
-        if (!gNodes.get(vulnId)) {
-            gNodes.add({ id: vulnId, label: item.cve_id + "\n(aux)", shape: "dot", size: 12, color: "#2A9D8F", font: { color: "#fff", size: 10 } });
-            gEdges.add({ from: hostId, to: vulnId, color: "#2A9D8F", dashes: true });
-        }
+        if (!gNodes.get(vulnId)) { gNodes.add({ id: vulnId, label: item.cve_id + "\n(aux)", shape: "dot", size: 12, color: "#00C896", font: { color: "#E8EFF9", size: 10 } }); gEdges.add({ from: hostId, to: vulnId, color: { color: "#00C896" }, dashes: true }); }
     } else {
-        if (!gNodes.get(vulnId)) {
-            gNodes.add({ id: vulnId, label: item.cve_id + "\n✗", shape: "dot", size: 10, color: "#6b7280", font: { color: "#fff", size: 10 } });
-            gEdges.add({ from: hostId, to: vulnId, color: "#6b7280", dashes: true });
-        }
+        if (!gNodes.get(vulnId)) { gNodes.add({ id: vulnId, label: item.cve_id + "\n✗", shape: "dot", size: 10, color: "#4A5870", font: { color: "#E8EFF9", size: 10 } }); gEdges.add({ from: hostId, to: vulnId, color: { color: "#4A5870" }, dashes: true }); }
+    }
+    renderRail();
+}
+function renderRail() {
+    const el = document.getElementById("rail-hosts");
+    if (!el) return;
+    const hosts = [...new Set(state.ranked.map(it => it.host || "unknown"))];
+    if (!hosts.length) { el.innerHTML = '<p class="muted" style="padding:0 16px">Run recon to list hosts.</p>'; return; }
+    el.innerHTML = hosts.map(h => {
+        const node = gNodes && gNodes.get("host-" + h);
+        let col = "var(--fail)", st = "untouched";
+        if (node && node.label && node.label.includes("[ROOT]")) { col = "var(--root)"; st = "root"; }
+        else if (node && node.label && node.label.includes("[shell]")) { col = "var(--shell)"; st = "shell"; }
+        return `<div class="rail-item"><span class="dot" style="background:${col}"></span><span class="ip">${esc(h)}</span><span class="st" style="color:${col}">${st}</span></div>`;
+    }).join("");
+}
+
+/* ========================= reports ========================= */
+async function loadSessionsTable() {
+    const tb = document.getElementById("sessions-table");
+    if (!tb) return;
+    tb.innerHTML = '<tr><td colspan="5" class="empty">Loading…</td></tr>';
+    try {
+        const res = await fetch(`${API_BASE}/sessions`);
+        if (!res.ok) { tb.innerHTML = '<tr><td colspan="5" class="empty">Couldn\'t load sessions.</td></tr>'; return; }
+        const data = await res.json();
+        const sessions = data.sessions || [];
+        if (!sessions.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">No sessions yet. Run recon first.</td></tr>'; return; }
+        tb.innerHTML = sessions.map(s => `
+            <tr>
+                <td class="mono">#${esc(s.id)}</td>
+                <td class="host">${esc(s.target_range || s.target || "—")}</td>
+                <td class="host">${esc((s.created_at || "").toString().slice(0, 16).replace("T", " "))}</td>
+                <td><span class="badge ${s.status === "failed" ? "sev-critical" : "ready"}">${esc(s.status || "—")}</span></td>
+                <td>
+                    <button class="btn btn-ghost btn-sm" onclick="openReport(${s.id},'bi')">AR+EN</button>
+                    <button class="btn btn-ghost btn-sm" onclick="openReport(${s.id},'en')">EN</button>
+                    <button class="btn btn-ghost btn-sm" onclick="window.open('${API_BASE}/sessions/${s.id}/export','_blank')">JSON</button>
+                </td>
+            </tr>`).join("");
+    } catch (e) {
+        tb.innerHTML = '<tr><td colspan="5" class="empty">Can\'t reach the backend.</td></tr>';
     }
 }
-
-function exportSession() {
-    if (!state.sessionId) { showError("No session", "Run recon first."); return; }
-    window.open(`${API_BASE}/sessions/${state.sessionId}/export`, "_blank");
-}
-
-function viewReport(lang) {
-    if (!state.sessionId) { showError("No session", "Run recon first to generate a report."); return; }
-    const q = lang === "en" ? "?lang=en" : "";
-    window.open(`${API_BASE}/sessions/${state.sessionId}/report${q}`, "_blank");
-}
-
-function compareSessions() {
-    const oldId = (prompt("Previous session ID (the earlier scan):") || "").trim();
-    if (!oldId) return;
-    const newId = (prompt("New session ID (the later scan):", state.sessionId || "") || "").trim();
-    if (!newId) return;
+function openReport(sid, lang) { const q = lang === "en" ? "?lang=en" : ""; window.open(`${API_BASE}/sessions/${sid}/report${q}`, "_blank"); }
+function exportSession() { if (!state.sessionId) { showError("No session", "Run recon first."); return; } window.open(`${API_BASE}/sessions/${state.sessionId}/export`, "_blank"); }
+function viewReport(lang) { if (!state.sessionId) { showError("No session", "Run recon first to generate a report."); return; } openReport(state.sessionId, lang); }
+function runRetest() {
+    const oldId = (document.getElementById("retest-old").value || "").trim().replace("#", "");
+    const newId = (document.getElementById("retest-new").value || "").trim().replace("#", "");
+    if (!oldId || !newId) { showError("Two sessions needed", "Enter the earlier and the later session id."); return; }
     window.open(`${API_BASE}/retest/${oldId}/${newId}`, "_blank");
 }
 
-// ---------- Settings drawer ----------
-function toggleSettings() {
-    const d = document.getElementById("settings-drawer");
-    if (!d) return;
-    const opening = !d.classList.contains("open");
-    d.classList.toggle("open");
-    if (opening) loadSettings();
+/* ========================= ask pentivo (advisory, grounded) ========================= */
+function ask(preset) {
+    const f = document.getElementById("ask-field");
+    const q = preset || (f ? f.value.trim() : "");
+    if (!q) return;
+    if (f && !preset) f.value = "";
+    const log = document.getElementById("ask-log");
+    log.insertAdjacentHTML("beforeend", `<div class="ask-msg me"><div class="ask-ava">▸</div><div class="ask-bubble">${esc(q)}</div></div>`);
+    const think = document.createElement("div");
+    think.className = "ask-msg ai"; think.innerHTML = `<div class="ask-ava">◆</div><div class="ask-bubble">…</div>`;
+    log.appendChild(think); log.scrollTop = log.scrollHeight;
+    askBackend(q).then(ans => { think.querySelector(".ask-bubble").innerHTML = ans; log.scrollTop = log.scrollHeight; });
 }
+async function askBackend(q) {
+    try {
+        const res = await fetch(`${API_BASE}/ask`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: state.sessionId, question: q }),
+        });
+        if (!res.ok) throw new Error("http " + res.status);
+        const data = await res.json();
+        return esc(data.answer || "").replace(/\n/g, "<br>") || "No answer.";
+    } catch (e) {
+        return "I couldn't reach the Mind just now. Make sure the backend is running and a session is loaded, then ask again.";
+    }
+}
+
+/* ========================= settings ========================= */
 function loadSettings() {
-    document.getElementById("set-api").value =
-        localStorage.getItem("pentivo_api_base") || "http://127.0.0.1:8000";
+    const api = document.getElementById("set-api"); if (api) api.value = localStorage.getItem("pentivo_api_base") || "http://127.0.0.1:8000";
     const remembered = localStorage.getItem("pentivo_key");
-    document.getElementById("set-remember-key").checked = !!remembered;
-    document.getElementById("set-key").value =
-        remembered || sessionStorage.getItem("pentivo_key") || "";
+    const rk = document.getElementById("set-remember-key"); if (rk) rk.checked = !!remembered;
+    const key = document.getElementById("set-key"); if (key) key.value = remembered || sessionStorage.getItem("pentivo_key") || "";
 }
 function saveSettings() {
     const api = document.getElementById("set-api").value.trim();
@@ -561,42 +618,34 @@ function saveSettings() {
         if (remember) { localStorage.setItem("pentivo_key", key); sessionStorage.removeItem("pentivo_key"); }
         else { sessionStorage.setItem("pentivo_key", key); localStorage.removeItem("pentivo_key"); }
     }
-    const s = document.getElementById("set-saved");
-    s.style.display = "block";
-    setTimeout(() => { s.style.display = "none"; }, 2000);
+    const s = document.getElementById("set-saved"); s.style.display = "block"; setTimeout(() => { s.style.display = "none"; }, 2000);
+    showSuccess("Saved", "Settings updated.");
 }
 function clearKey() {
-    sessionStorage.removeItem("pentivo_key");
-    localStorage.removeItem("pentivo_key");
-    document.getElementById("set-key").value = "";
-    document.getElementById("set-remember-key").checked = false;
-    if (typeof showToast === "function") showToast("info", "Access key cleared", "You'll be asked for it next time you run an action.");
+    sessionStorage.removeItem("pentivo_key"); localStorage.removeItem("pentivo_key");
+    const key = document.getElementById("set-key"); if (key) key.value = "";
+    const rk = document.getElementById("set-remember-key"); if (rk) rk.checked = false;
+    showToast("info", "Access key cleared", "You'll be asked for it next time you run an action.");
 }
 
 async function killSwitch() {
     if (!confirm("Stop all active sessions?")) return;
-    setStatus("Stopping all sessions...");
+    setStatus("Stopping all sessions…");
     try {
         const res = await fetch(`${API_BASE}/kill`, { method: "POST", headers: { "X-Pentivo-Key": apiKey() } });
         if (failedResponse(res)) { setStatus("Kill failed."); return; }
         const data = await res.json();
         const n = (data.killed_sessions || []).length;
-        setStatus("Stopped " + n + " session(s).");
-        showSuccess("Kill switch", "Stopped " + n + " active session(s).");
-    } catch (e) {
-        networkError();
-        setStatus("Kill failed.");
-    }
+        setStatus("Stopped " + n + " session(s)."); showSuccess("Kill switch", "Stopped " + n + " active session(s).");
+    } catch (e) { networkError(); setStatus("Kill failed."); }
 }
 
-
 async function postExploit(sessionId, host) {
-    appendLog(`<div class="log-item running">🔎 Gathering intel on ${host} (session ${sessionId})...</div>`);
-    setStatus("Running post-exploitation on " + host + "...");
+    appendLog(`<div class="log-item running">🔎 Gathering intel on ${host} (session ${sessionId})…</div>`);
+    setStatus("Running post-exploitation on " + host + "…");
     try {
         const res = await fetch(`${API_BASE}/postexploit`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({ session_id: sessionId, target: host, scan_session_id: state.sessionId }),
         });
         if (failedResponse(res)) { setStatus("Post-exploit failed."); return; }
@@ -605,19 +654,11 @@ async function postExploit(sessionId, host) {
         if (data.success) logAttempt("Post-exploit", host, "session " + sessionId, data.is_root ? "Root — intel gathered" : "Intel gathered", data.is_root ? "success" : "info");
         else logAttempt("Post-exploit", host, "session " + sessionId, "Failed", "fail");
         setStatus("Post-exploitation on " + host + " done.");
-    } catch (e) {
-        networkError();
-        setStatus("Post-exploit failed.");
-    }
+    } catch (e) { networkError(); setStatus("Post-exploit failed."); }
 }
-
 function renderPostExploit(host, data) {
-    if (!data.success) {
-        appendLog(`<div class="log-item fail">❌ Post-exploit failed: ${esc(data.error || "unknown")}</div>`);
-        return;
-    }
-    const intel = data.intel || {};
-    const hints = data.privesc_hints || [];
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Post-exploit failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const intel = data.intel || {}, hints = data.privesc_hints || [];
     let body = "";
     if (intel.id) body += `<div class="mono">${esc(intel.id)}</div>`;
     if (intel.uname) body += `<div class="mono">${esc(intel.uname)}</div>`;
@@ -626,9 +667,10 @@ function renderPostExploit(host, data) {
     if (intel.passwd) body += `<div><b>/etc/passwd:</b><div class="mono">${esc(intel.passwd)}</div></div>`;
     const hintsHtml = hints.map(h => `<li>${esc(h)}</li>`).join("");
     const cls = data.is_root ? "root" : "shell";
-    appendLog(`<div class="log-item ${cls}">
-        <div class="log-title">🔎 Post-exploitation — ${esc(host)}${data.is_root ? " [ROOT]" : ""}</div>
-        ${body}
-        <div class="privesc-box"><b>⬆️ Privilege-escalation paths:</b><ul>${hintsHtml}</ul></div>
-    </div>`);
+    appendLog(`<div class="log-item ${cls}"><div class="log-title">🔎 Post-exploitation — ${esc(host)}${data.is_root ? " [ROOT]" : ""}</div>${body}<div class="privesc-box"><b>⬆️ Privilege-escalation paths:</b><ul>${hintsHtml}</ul></div></div>`);
 }
+
+/* ========================= boot ========================= */
+renderSummary();
+renderRail();
+window.addEventListener("resize", () => { if (document.getElementById("view-attack").classList.contains("active") && network) network.redraw(); });

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_recon_pipeline
 from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY
 from typing import Union
+from ai_service.assistant import answer_question
 
 
 from backend.database import (
@@ -409,3 +410,19 @@ def postexploit(request: PostExploitRequest):
         raise HTTPException(status_code=504, detail="Post-exploitation timed out.")
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class AskRequest(BaseModel):
+    question: str
+    session_id: int | None = None
+
+@app.post("/ask")
+def ask(request: AskRequest):
+    findings, executions = [], []
+    if request.session_id is not None:
+        try:
+            findings = get_session_findings(request.session_id)
+            executions = get_session_executions(request.session_id)
+        except Exception:
+            pass
+    return {"answer": answer_question(request.question, findings, executions)}
