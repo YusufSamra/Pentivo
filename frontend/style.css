@@ -29,7 +29,9 @@ a{color:var(--brand)}
 .cmdbar{display:flex;align-items:center;gap:18px;padding:13px 24px;
   background:linear-gradient(180deg,rgba(22,34,58,.92),rgba(17,26,43,.92));
   border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
-.brand{display:flex;align-items:center;font-weight:700;font-size:19px;letter-spacing:-.01em}
+.brand{display:flex;align-items:center;font-weight:700;font-size:19px;letter-spacing:-.01em;cursor:pointer;background:none;border:none;transition:opacity .15s}
+.brand:hover{opacity:.82}
+.brand:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:6px}
 .brand .dot{width:8px;height:8px;border-radius:50%;background:var(--brand);box-shadow:0 0 12px var(--brand);margin-right:10px}
 .brand b{color:#fff}.brand .accent{color:var(--brand)}
 .search{flex:1;display:flex;gap:8px;max-width:520px}
@@ -92,7 +94,7 @@ button{font-family:var(--sans)}
 .kpi.k-crit .num{color:var(--crit)}.kpi.k-ready .num{color:var(--brand)}.kpi.k-path .num{color:var(--mind)}
 .grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin-bottom:20px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
-.card h4{font-size:11px;font-weight:600;letter-spacing:.12em;color:var(--ink-3);text-transform:uppercase;margin-bottom:14px}
+.card h4{font-size:13px;font-weight:600;letter-spacing:0;color:var(--ink);margin-bottom:14px}
 .posture-bar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 14px;background:var(--surface-2)}
 .posture-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--ink-2)}
 .posture-legend i{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:6px}
@@ -108,7 +110,7 @@ button{font-family:var(--sans)}
 
 /* table */
 table{width:100%;border-collapse:collapse;font-size:13px}
-thead th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--ink-3);text-transform:uppercase;padding:0 12px 10px;border-bottom:1px solid var(--line)}
+thead th{text-align:left;font-size:12px;font-weight:600;letter-spacing:0;color:var(--ink-2);padding:0 12px 10px;border-bottom:1px solid var(--line)}
 tbody td{padding:12px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
 tbody tr:hover{background:rgba(255,255,255,.02)}
 td .host{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
@@ -124,7 +126,7 @@ td .host{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
 .rail{border-left:1px solid var(--line);background:var(--surface)}
 .pane-head{position:sticky;top:0;background:linear-gradient(180deg,var(--surface),rgba(17,26,43,.6));padding:15px 18px 11px;z-index:5;
   display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line-soft)}
-.pane-head h3{font-size:11px;font-weight:600;letter-spacing:.13em;color:var(--ink-3);text-transform:uppercase}
+.pane-head h3{font-size:13px;font-weight:600;letter-spacing:0;color:var(--ink)}
 .pane-head .count{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--ink-3);background:#0C1322;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
 .pane-body{padding:12px 14px}
 
@@ -159,11 +161,11 @@ td .host{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
   linear-gradient(90deg,var(--line-soft) 1px,transparent 1px) 0 0/34px 100%,var(--bg);overflow:hidden;min-height:0}
 .graph-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:14px;padding:14px 18px;z-index:5;
   background:linear-gradient(180deg,rgba(10,14,26,.85),transparent);pointer-events:none}
-.graph-top h3{font-size:11px;font-weight:600;letter-spacing:.13em;color:var(--ink-3);text-transform:uppercase}
+.graph-top h3{font-size:13px;font-weight:600;letter-spacing:0;color:var(--ink)}
 .legend{display:flex;gap:14px;margin-left:auto;font-size:11px;color:var(--ink-2)}
 .legend i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle}
 #graph{position:absolute;inset:0;width:100%;height:100%}
-.rail h4{font-size:11px;font-weight:600;letter-spacing:.12em;color:var(--ink-3);text-transform:uppercase;padding:16px 16px 10px}
+.rail h4{font-size:13px;font-weight:600;letter-spacing:0;color:var(--ink);padding:16px 16px 10px}
 .rail-item{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line-soft);font-size:13px}
 .rail-item .dot{width:9px;height:9px;border-radius:50%;flex:none}
 .rail-item .ip{font-family:var(--mono);font-size:12.5px;color:#fff}.rail-item .st{margin-left:auto;font-size:11px}
@@ -179,7 +181,7 @@ td .host{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
 .conf-lbl{font-size:11px;color:var(--ink-2);margin-bottom:5px}
 .conf-bar{height:8px;background:#0C1322;border-radius:4px;overflow:hidden;border:1px solid var(--line)}
 .conf-fill{height:100%;background:var(--mind);box-shadow:0 0 10px var(--mind)}
-.choices-label{font-size:11px;color:var(--ink-3);letter-spacing:.04em;margin:18px 0 8px;text-transform:uppercase;font-weight:600}
+.choices-label{font-size:12px;color:var(--ink-2);letter-spacing:0;margin:18px 0 8px;font-weight:600}
 .choice-block{margin-bottom:8px}
 .choice-row{display:flex;align-items:center;gap:8px;justify-content:space-between;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px}
 .choice-block .choice-row{margin-bottom:0}
@@ -246,7 +248,7 @@ td .host{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
 /* settings */
 .set-wrap{max-width:560px}
 .set-group{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:16px}
-.set-group h4{font-size:11px;font-weight:600;letter-spacing:.12em;color:var(--ink-3);text-transform:uppercase;margin-bottom:6px}
+.set-group h4{font-size:13px;font-weight:600;letter-spacing:0;color:var(--ink);margin-bottom:6px}
 .set-label{display:block;font-size:12px;color:var(--ink-2);margin:14px 0 5px;font-weight:500}
 .set-input{width:100%;background:#0C1322;color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;font-size:13px;font-family:var(--mono)}
 .set-input:focus{outline:none;border-color:var(--brand)}
