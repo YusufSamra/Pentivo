@@ -670,7 +670,34 @@ function renderPostExploit(host, data) {
     appendLog(`<div class="log-item ${cls}"><div class="log-title">🔎 Post-exploitation — ${esc(host)}${data.is_root ? " [ROOT]" : ""}</div>${body}<div class="privesc-box"><b>⬆️ Privilege-escalation paths:</b><ul>${hintsHtml}</ul></div></div>`);
 }
 
+/* ========================= AI engine (live switch + real label) ========================= */
+async function loadEngine() {
+    try {
+        const r = await fetch(`${API_BASE}/engine`);
+        if (!r.ok) return;
+        const d = await r.json();
+        const label = document.getElementById("engine-label");
+        if (label) label.textContent = "Mind · " + (d.label || d.model || d.mode || "—");
+        const sel = document.getElementById("engine-select");
+        if (sel && d.mode) sel.value = d.mode;
+    } catch (e) { /* backend not up yet — leave the placeholder */ }
+}
+async function switchEngine(mode) {
+    try {
+        const r = await fetch(`${API_BASE}/engine`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ mode }),
+        });
+        if (failedResponse(r)) return;
+        const d = await r.json();
+        if (d.ok) { showSuccess("Engine switched", d.label); loadEngine(); }
+        else { showError("Couldn't switch engine", d.error || "error"); loadEngine(); }
+    } catch (e) { networkError(); }
+}
+
 /* ========================= boot ========================= */
 renderSummary();
 renderRail();
+loadEngine();
 window.addEventListener("resize", () => { if (document.getElementById("view-attack").classList.contains("active") && network) network.redraw(); });

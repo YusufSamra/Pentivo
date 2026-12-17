@@ -13,17 +13,30 @@ from backend.config import (
 from ai_service.sanitizer import DataSanitizer
 
 
+# Active engine can be switched at runtime (from the dashboard) without restarting.
+# Starts from the .env AI_MODE and can be flipped with set_ai_mode().
+_active_mode = AI_MODE
+
+
 def _build_llm():
-    """Pick the AI backend from config:
+    """Pick the AI backend from the ACTIVE mode:
     - "local"  -> Ollama on your own machine
-    - "azure"  -> Azure OpenAI (gpt-4.1-mini, student-credit path)"""
-    if AI_MODE == "azure":
-        from langchain_openai import AzureChatOpenAI  # imported only when used
-        return AzureChatOpenAI(
-            azure_endpoint=AZURE_ENDPOINT,
+    - "azure"  -> Azure OpenAI via the v1 endpoint (no api-version needed)
+
+    The v1 endpoint ( {endpoint}/openai/v1 ) uses the OpenAI-compatible client, so
+    the 'API version not supported' class of error can't happen. AZURE_ENDPOINT
+    must be the resource host only, e.g. https://<name>.services.ai.azure.com/
+    (NOT the Foundry project URL with /api/projects/...). AZURE_DEPLOYMENT is the
+    deployment name of the model (swap it to use a stronger model)."""
+    if _active_mode == "azure":
+        from langchain_openai import ChatOpenAI  # imported only when used
+        base = AZURE_ENDPOINT.rstrip("/")
+        if not base.endswith("/openai/v1"):
+            base = base + "/openai/v1"
+        return ChatOpenAI(
+            base_url=base,
             api_key=AZURE_API_KEY,
-            azure_deployment=AZURE_DEPLOYMENT,
-            api_version=AZURE_API_VERSION,
+            model=AZURE_DEPLOYMENT,
             temperature=0.1,
             timeout=90,
         )
@@ -39,11 +52,36 @@ def _build_llm():
 llm = _build_llm()
 
 
+def get_engine() -> dict:
+    """What the dashboard shows: the active engine + its model."""
+    if _active_mode == "azure":
+        return {"mode": "azure", "model": AZURE_DEPLOYMENT, "label": f"Azure · {AZURE_DEPLOYMENT}"}
+    return {"mode": "local", "model": OLLAMA_MODEL, "label": f"Local · {OLLAMA_MODEL}"}
+
+
+def set_ai_mode(mode: str) -> dict:
+    """Switch the engine (local <-> azure) at runtime and rebuild the LLM.
+    Reverts cleanly if the new engine can't be built."""
+    global _active_mode, llm
+    mode = (mode or "").strip().lower()
+    if mode not in ("local", "azure"):
+        return {"ok": False, "error": "mode must be 'local' or 'azure'"}
+    previous = _active_mode
+    _active_mode = mode
+    try:
+        llm = _build_llm()
+    except Exception as e:
+        _active_mode = previous
+        llm = _build_llm()
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, **get_engine()}
+
+
 def _invoke(prompt: str) -> str:
     """Call the active LLM and always return a plain string.
     In azure mode the prompt is sanitized on the way out and the answer is restored,
     so real target IPs / hostnames / secrets never leave this machine."""
-    if AI_MODE == "azure":
+    if _active_mode == "azure":
         san = DataSanitizer()
         out = llm.invoke(san.mask(prompt))
         text = getattr(out, "content", out)       # ChatOpenAI returns a message object

@@ -20,7 +20,7 @@
     <button class="btn btn-primary" id="btn-recon" onclick="runRecon()">Run recon</button>
   </div>
   <div class="bar-right">
-    <div class="brain"><span class="pulse"></span>Mind · Azure gpt-4.1-mini</div>
+    <div class="brain"><span class="pulse"></span><span id="engine-label">Mind · …</span></div>
     <div class="approval"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z"/></svg>Manual approval</div>
     <button class="btn btn-danger btn-sm" onclick="killSwitch()">Kill switch</button>
   </div>
@@ -140,8 +140,11 @@
   </div>
   <div class="set-group">
     <h4>AI engine</h4>
-    <div class="seg"><button class="on">Azure · gpt-4.1-mini</button><button>Local · Ollama</button></div>
-    <p class="set-hint">Current engine is shown here. Switch it with <span class="mono" style="color:var(--ink-2)">AI_MODE</span> in the backend <span class="mono" style="color:var(--ink-2)">.env</span> (local / azure), then restart the backend.</p>
+    <select class="set-input" id="engine-select" onchange="switchEngine(this.value)">
+      <option value="azure">Azure (cloud)</option>
+      <option value="local">Local (Ollama)</option>
+    </select>
+    <p class="set-hint">Switches the engine live — no restart needed. The top bar shows the active model. Local keeps sensitive targets on your own machine; cloud is faster and stronger.</p>
   </div>
   <div class="set-group">
     <h4>Scope</h4>

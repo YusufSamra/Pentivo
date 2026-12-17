@@ -1,171 +1,148 @@
-# Pentivo 🛡️
+# Pentivo — Clean Test Runbook (two laptops, side by side)
 
-**AI Autonomous Pentest Decision Lab** — an AI *decides*, a fixed engine *executes*, and a human *approves*.
-
-> Pentivo separates the **brain** from the **hands**: a local AI model analyzes findings and
-> recommends the next move, while a separate, locked-down executor is the only component allowed
-> to touch a target — and nothing runs against a target without explicit human approval.
+> الهدف: تيست كامل من الألف للياء على شبكة محلية حقيقية، من غير Tailscale ومن غير اعتماد على NVD لايف. اتبع بالترتيب.
 
 ---
 
-## 🧠 The Idea — The Mind & The Hand
+## الجزء 0 — الملفات الجديدة (طبّقها الأول على ويندوز، ارفع، واعمل pull على الكالي)
 
-Most "autonomous pentest" tools let an AI both *decide* **and** *attack*. Pentivo deliberately splits these:
+حط الملفات دي مكان القديمة في `D:\Pentivo`:
 
-- **The Mind** — a **local** LLM (served by Ollama) reads recon results and reasons about
-  severity, exploitability, and the best next step. It can *only* produce decisions and recommendations.
-- **The Hand** — a fixed, auditable Python executor (via the Metasploit RPC API) is the *only*
-  component that can run anything against a target, and only from a pre-approved module whitelist.
-- **The Human** — recon is automatic and read-only; **every exploit requires explicit approval.**
+| الملف | مكانه | بيعمل إيه |
+|---|---|---|
+| `pentest_engine/vuln_db.py` | **جديد** | قاعدة الثغرات المحلية (المصدر الأساسي) |
+| `pentest_engine/cve_lookup.py` | يستبدل | محلي أولاً + NVD إثراء اختياري |
+| `pentest_engine/executor.py` | يستبدل | يفرّق خيارات الموديول عن الـpayload + يتخطّى المرفوض |
+| `pentest_engine/ranking_engine.py` | يستبدل | خريطة الموديولات بالـschema الجديد |
+| `ai_service/decision_engine.py` | يستبدل | Azure على v1 (من غير api-version) |
+| `.env.example` | يستبدل | كل المتغيرات |
 
-This decision/execution separation is the project's core safety and auditability argument.
+بعد ما تحطهم على ويندوز:
+```
+git add -A
+git commit -m "Rework: local vuln DB, fixed executor/payload options, Azure v1, local-net"
+git push
+```
+وعلى الكالي:
+```
+cd ~/Pentivo && git pull
+```
+> كده الملفات متطابقة على الجهازين (مهم: `ranking_engine.py` لازم يكون نفسه على الاتنين).
 
-```mermaid
-flowchart LR
-    A[Recon: Nmap] --> B[CVE lookup: NVD]
-    B --> C[The Mind: local LLM<br/>severity · exploitability · reasoning]
-    C --> D[Ranking formula<br/>danger 70% / ease 30%]
-    D --> E{Human approval}
-    E -->|approved| F[The Hand: Metasploit executor<br/>whitelist only]
-    F --> G[Result analysis<br/>shell? root?]
-    G --> H[Post-exploitation<br/>intel + privesc hints]
-    H --> C
+---
+
+## الجزء 1 — الشبكة (اللابين جنب بعض، شبكة واحدة مسطّحة)
+
+الفكرة: كل الأجهزة على **نفس الشبكة المحلية** (راوتر واحد أو هوت سبوت) → سكان سريع، bind shells بتشتغل، صفر Tailscale.
+
+1. **حط اللابتوبين على نفس الشبكة** (نفس الراوتر، أو هوت سبوت من موبايل/لابتوب).
+2. **أجهزة الهدف (لاب 2):** في VirtualBox لكل VM → Settings → Network → **Bridged Adapter** (على كارت الواي فاي بتاع لاب 2). شغّلهم.
+3. **الكالي (لاب 1):** سيب الكارت الحالي زي ما هو (NAT + port-forward 8001 — ده اللي ويندوز بيكلّم بيه الـAgent)، و**ضيف كارت تاني**: Adapter 2 → **Bridged Adapter** (على واي فاي لاب 1). كده الكالي يوصل للأهداف مباشرةً على الشبكة.
+4. **اعرف الـsubnet:** من الكالي:
+   ```
+   ip -4 addr        # شوف IP الكارت الـbridged (مثلاً 192.168.1.50)
+   nmap -sn 192.168.1.0/24   # (بدّل بالـsubnet بتاعك) — هيطلعلك الأهداف وIP كل واحد
+   ```
+5. **ظبط `.env` حسب الشبكة دي:**
+   - الكالي: `ALLOWED_NETWORK_CIDR=192.168.1.0/24` (الـsubnet الحقيقي).
+   - (اختياري) `SCAN_PORTS` زي ما هي — سريعة. على الشبكة المحلية تقدر كمان تعمل سكان كامل لو حبيت.
+
+> **مهم:** `ALLOWED_NETWORK_CIDR` لازم يطابق شبكة الأهداف، وإلا المنفّذ هيرفض أي هدف (حماية).
+
+---
+
+## الجزء 2 — التشغيل (بالترتيب)
+
+**على الكالي:**
+```
+sudo systemctl start postgresql && sudo msfdb init   # قاعدة بيانات Metasploit (مرة واحدة)
+cd ~/Pentivo && source .venv/bin/activate
+./start_kali.sh                                       # بيشغّل msfrpcd + الـAgent على 8001
+```
+**على ويندوز:**
+```
+cd D:\Pentivo
+.venv\Scripts\activate
+.\start_windows.bat                                  # الباك-إند على 8000
+```
+افتح `frontend/dashboard.html` → Settings → حط Backend URL (`http://127.0.0.1:8000`) + مفتاح الدخول (`PENTIVO_KEY`).
+
+---
+
+## الجزء 3 — تيست سريع قبل ما تبدأ (smoke tests)
+
+اعمل الفحوصات دي الأول — كل واحدة لازم تنجح:
+
+1. **الصحة:**
+   ```
+   curl.exe http://localhost:8000/health      # ويندوز (الباك-إند)
+   curl http://localhost:8001/health          # الكالي (الـAgent)
+   ```
+2. **الذكاء (Azure) بيرد؟** (على ويندوز، venv مفعّل):
+   ```
+   python -c "from ai_service.decision_engine import assess_all; print(assess_all([{'host':'10.0.0.3','services':[{'port':'21','protocol':'tcp','service':'ftp','product':'vsftpd','version':'2.3.4','cves':[{'cve_id':'CVE-2011-2523','description':'vsftpd backdoor','cvss_score':9.8,'severity':'CRITICAL'}]}]}]))"
+   ```
+   لازم يطلع `ai_severity` و`exploitability_estimate` من غير `error`.
+3. **قاعدة الثغرات المحلية شغّالة؟**
+   ```
+   python -c "from pentest_engine.vuln_db import lookup_local; print(lookup_local('vsftpd','2.3.4','ftp'))"
+   ```
+   لازم يطلع `CVE-2011-2523`.
+4. **الكالي بيوصل للأهداف؟**
+   ```
+   nmap -sV -p 21,22,139,445,3632,6667 <target-ip>
+   ```
+   لازم يطلع الخدمات.
+
+---
+
+## الجزء 4 — التيست الكامل من الألف للياء (بالترتيب)
+
+> ابدأ بجهاز **واحد** (Metasploitable 2) — أضمن وأسرع.
+
+1. **Recon:** في الداشبورد حط IP الهدف (مثلاً `192.168.1.x`) → **Run recon**. استنى لحد ما يخلّص.
+   - ✅ متوقّع: "Recon complete: **N** findings" (N > 0). روح تاب **Overview** تشوف الأرقام وجدول Top paths.
+2. **الشجرة والقرار:** تاب **Operation** → اضغط على الهدف في الشجرة شمال → يمين تلاقي توصية الذكاء + كل الثغرات.
+3. **التنفيذ (واحد واحد، سجّل النتيجة):**
+   | # | الثغرة | المتوقّع |
+   |---|---|---|
+   | 1 | **vsftpd** `CVE-2011-2523` | root shell (أضمن — ابدأ بيه) |
+   | 2 | **Samba** `CVE-2007-2447` | root shell |
+   | 3 | **UnrealIRCd** `CVE-2010-2075` | user shell |
+   | 4 | **distccd** `CVE-2004-2687` | user shell |
+   | 5 | **Java RMI** `CVE-2011-3556` | shell (اتأكد) |
+   | 6 | **Ghostcat** `CVE-2020-1938` | معلومة بس (auxiliary، مفيش session) |
+   - اضغط **Exploit** على كل واحدة. أول مرة هيطلب المفتاح — حط `PENTIVO_KEY`.
+   - بعد أول session، جرّب **Gather intel (post-exploit)**.
+4. **Brute force:** على خدمة محتاجة باسورد (ssh/ftp/mysql) — اضغط **Brute force**. جرّب درج **Wordlist** كمان.
+5. **الجراف:** تاب **Attack path** → العقد بتنوّر (دهبي=root).
+6. **التقرير:** تاب **Reports** → على الجلسة اضغط **AR+EN** و**EN** و**JSON**. اتأكد إنهم بيفتحوا صح.
+7. **Retest:** اعمل recon تاني (جلسة جديدة) → في Reports قارن الجلستين (القديمة → الجديدة).
+8. **Ask Pentivo:** الدايرة تحت → اسأل "Summarize this session" / "What should I do next?" — لازم يرد من بياناتك الحقيقية.
+9. **الأجهزة التانية:** كرّر Recon على M3 Ubuntu (ProFTPD) و M3 Windows (EternalBlue) — دول أصعب، سجّل اللي يضرب.
+
+**لما ده يخلص بنجاح → اعمل الـtag المضمون:**
+```
+git add -A && git commit -m "lab-verified full chain" && git tag lab-verified && git push --tags
 ```
 
 ---
 
-## ✨ Features
+## الجزء 5 — لو حاجة وقعت (مرجع سريع — دي اللي قابلناها قبل كده)
 
-- 🔍 **Recon** — host discovery + service/version enumeration (Nmap, two-stage scan).
-- 🧬 **CVE mapping** — live NVD lookups with local caching for offline reliability.
-- 🧠 **AI decision engine** — a local LLM scores every finding and recommends what to hit first,
-  with a confidence score and written reasoning.
-- 📊 **Risk ranking** — a fixed, reproducible formula (danger 70% / ease 30%) blending CVSS,
-  AI severity, and whether a real exploit module actually exists.
-- 🗺️ **MITRE ATT&CK mapping** — findings tied to tactics and techniques.
-- 🎯 **Human-in-the-loop execution** — pick a host, approve the AI's recommendation, then one
-  exploit runs against one target.
-- 🔑 **Credential attacks** — targeted brute-force against common services.
-- 🔎 **Post-exploitation** — after a shell, gather intel (user, OS, sudo rights, SUID binaries)
-  and flag likely privilege-escalation paths.
-- 🧾 **Reporting** — HTML reports + JSON export, backed by a local SQLite store.
-- 🖥️ **Live dashboard** — a two-pane UI: a network tree on the left, a live attack graph in the centre.
-- 🛑 **Safety** — network allowlist, read-only recon, a human approval gate, a kill switch, and full audit logging.
+| العرض | السبب | الحل |
+|---|---|---|
+| Recon 0 findings | كان NVD/بطء السكان | اتحل — قاعدة محلية + بورتات مركّزة |
+| AI "API version not supported" | endpoint غلط (Foundry project) | `AZURE_ENDPOINT` = الدومين بس + v1 (اتحل) |
+| Exploit "Invalid option LPORT" | خيار payload على الموديول | اتحل — المنفّذ بيفرّقهم |
+| "Could not connect to RPC" | باسورد msfrpcd مش متطابق / SSL | اتأكد `MSF_RPC_PASSWORD` = اللي start_kali.sh بيشغّل بيه، والـclient SSL=True |
+| Exploit "No session within 60s" | payload/port غلط لموديول معيّن | جرّب الموديول في `msfconsole` يدوي واظبط الإدخال في الخريطة |
+| هدف مرفوض (403) | `ALLOWED_NETWORK_CIDR` مش مطابق | ظبطه على subnet الشبكة الجديدة |
 
 ---
 
-## 🏗️ Architecture
+## الجزء 6 — اختياري (بعد ما السلسلة تشتغل)
 
-Three cooperating machines, connected over a private mesh network:
-
-| Machine | Role |
-|---------|------|
-| **Backend + Agent host** | FastAPI backend, plus a Kali VM running the executor/agent (Nmap + Metasploit) |
-| **Lab host** | Isolated vulnerable targets on a private lab subnet |
-| **AI host** | The local LLM, served by Ollama |
-
-Pentivo is built in **three pluggable layers** so new capabilities (e.g. web pentesting) can be
-added later without a rewrite:
-
-1. **Finding source** — Nmap + NVD today *(swappable)*.
-2. **Decision engine** — fixed; consumes a normalized finding regardless of source.
-3. **Execution dispatcher** — Metasploit today *(swappable)*.
-
----
-
-## 🧰 Tech Stack
-
-`Python` · `FastAPI` · `Nmap` · `Metasploit (RPC)` · `Ollama (local LLM)` · `LangChain` · `SQLite` · `vis-network`
-
----
-
-## 📁 Project Structure
-
-```
-Pentivo/
-├── backend/
-│   ├── main.py             # FastAPI backend (orchestrates everything)
-│   ├── orchestrator.py     # recon & full pipelines
-│   ├── cve_lookup.py       # NVD lookups + local cache
-│   ├── report_generator.py # HTML report builder
-│   ├── database.py         # SQLite storage
-│   └── config.py           # central config from .env
-├── pentest_engine/         # runs inside the Kali agent
-│   ├── agent_main.py       # FastAPI agent (port 8001)
-│   ├── nmap_scanner.py     # host discovery + enumeration
-│   ├── ranking_engine.py   # fixed ranking + Metasploit module map
-│   ├── executor.py         # the "Hand": runs exploits via MSF RPC
-│   ├── result_analyzer.py  # inspects the resulting session
-│   ├── bruteforce.py       # credential attacks
-│   ├── postexploit.py      # post-exploitation intel + privesc hints
-│   ├── mitre_map.py        # MITRE ATT&CK mapping
-│   └── decision_loop.py    # recommends the next step
-├── ai_service/
-│   └── decision_engine.py  # the "Mind": local LLM assessment
-├── frontend/               # two-pane dashboard (HTML/CSS/JS)
-├── tests/                  # unit tests
-├── start_kali.sh           # starts MSF RPC + the agent
-├── start_windows.bat       # starts the backend
-└── .env.example            # configuration template
-```
-
----
-
-## 🚀 Getting Started
-
-> Pentivo is designed for an **isolated lab**. See *Safety & Responsible Use* below.
-
-### 1. Clone & configure
-```bash
-git clone https://github.com/YusufSamra/Pentivo.git
-cd Pentivo
-cp .env.example .env     # then fill in your values
-```
-
-### 2. On the agent host (Kali)
-```bash
-pip install -r requirements.txt
-./start_kali.sh          # starts the Metasploit RPC daemon + the agent (port 8001)
-```
-
-### 3. On the backend host
-```bash
-pip install -r requirements.txt
-start_windows.bat        # starts the FastAPI backend (port 8000)
-```
-
-### 4. Open the dashboard
-Open `frontend/dashboard.html` in your browser, enter your lab network (e.g. a `/24`), and
-run recon. Pick a host, review the AI's recommendation, and approve an exploit to continue.
-
----
-
-## 🔒 Safety & Responsible Use
-
-Pentivo is built for **authorized testing in a controlled lab only**. Its safety model:
-
-- **Network allowlist** — the agent refuses any target outside the configured lab subnet.
-- **Read-only recon** — scanning and assessment never change the target.
-- **Human approval gate** — no exploit runs without an explicit human decision.
-- **Module whitelist** — the executor only runs modules from a pre-approved map.
-- **Kill switch** — stop all active sessions and jobs instantly.
-- **Audit logging** — every action is logged.
-
----
-
-## 🗺️ Roadmap
-
-- [x] Network pentest core (recon → decide → approve → exploit → analyze)
-- [x] Post-exploitation & privilege-escalation detection
-- [ ] Web pentest extension
-- [ ] RAG: learning from public write-ups to inform decisions
-- [ ] Localized reporting & compliance mapping
-
----
-
-## ⚠️ Disclaimer
-
-This tool is for **authorized, ethical security testing in controlled environments** only.
-Running it against systems you do not own or have explicit written permission to test is illegal.
-The author assumes no liability for misuse.
-
+- **موديل أقوى:** في Azure AI Foundry انشر موديل أقوى (مثلاً gpt-4.1 الكامل أو gpt-5-mini)، وغيّر `AZURE_DEPLOYMENT` لاسم الـdeployment الجديد. تبديل سطر واحد — جرّب الاتنين وشوف الأحسن على نتايجك.
+- **أحدث نسخ المكتبات:** `pip install -U langchain langchain-openai langchain-ollama pymetasploit3 fastapi uvicorn` — بعدها أعد التيست؛ لو حاجة بوّظت نثبّت النسخة.
+- **توسيع قاعدة الثغرات:** زوّد `pentest_engine/vuln_db.py` بخدمات أكتر، وزوّد الخريطة بموديولات بعد ما تتأكد منها على اللاب.

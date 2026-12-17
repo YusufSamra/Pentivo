@@ -14,6 +14,8 @@ from backend.orchestrator import run_recon_pipeline
 from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY
 from typing import Union
 from ai_service.assistant import answer_question
+from ai_service.decision_engine import get_engine, set_ai_mode
+
 
 
 from backend.database import (
@@ -426,3 +428,16 @@ def ask(request: AskRequest):
         except Exception:
             pass
     return {"answer": answer_question(request.question, findings, executions)}
+
+
+
+@app.get("/engine")
+def engine_get():
+    return get_engine()
+
+class EngineRequest(BaseModel):
+    mode: str
+
+@app.post("/engine", dependencies=[Depends(require_key)])
+def engine_set(request: EngineRequest):
+    return set_ai_mode(request.mode)
