@@ -1,156 +1,84 @@
 <div align="center">
 
-# Pentivo
+# ◆ PENTIVO
 
-### AI Autonomous Pentest Decision Lab
+<img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=22&pause=1200&color=00C896&center=true&vCenter=true&width=640&lines=The+Mind+thinks.+The+Hand+acts.;A+human+approves+every+move.;AI+Autonomous+Pentest+Decision+Lab" alt="Pentivo" />
 
-**The AI thinks. A fixed engine acts. A human approves every move.**
+<p>
+<img src="https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white" />
+<img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" />
+<img src="https://img.shields.io/badge/LangChain-1C3C3C?logo=langchain&logoColor=white" />
+<img src="https://img.shields.io/badge/Metasploit-2B2E3B?logo=metasploit&logoColor=white" />
+<img src="https://img.shields.io/badge/AI-Azure%20%7C%20Ollama-8B7CF6" />
+<img src="https://img.shields.io/badge/status-active-00C896" />
+</p>
+
+**Finds the weaknesses. Reasons about which ones matter. Proves the risk — only with your approval.**
 
 </div>
 
 ---
 
-## What is Pentivo?
+Pentivo is an automated penetration-testing platform built on one rule: **the AI only thinks, a fixed engine acts, and a human approves every exploit.** The AI can never run code itself — so the tool stays safe and auditable no matter how capable the model gets.
 
-Pentivo is an automated penetration-testing platform that finds the weaknesses on a
-network, **reasons about which ones actually matter**, and — only with a human's
-approval — exploits them to prove the risk is real. It then writes a professional,
-remediation-focused report.
+- 🧠 **The Mind** — an LLM (Azure or local Ollama) that rates and explains every finding. It never touches a target.
+- ✋ **The Hand** — a fixed, reviewable executor (Metasploit). The only thing allowed to act, and only from an approved module list.
+- 🧍 **You** — recon runs automatically, then stops. Nothing is exploited until you approve it.
 
-Its defining idea is a strict separation between **thinking** and **doing**:
+## ✨ Highlights
 
-- **The Mind** — an LLM (local Ollama or Azure OpenAI) that *analyzes and decides
-  only*. It rates each finding, explains its reasoning, and recommends what to attack
-  first. It never touches a target.
-- **The Hand** — a fixed, auditable Python executor that is the *only* component
-  allowed to run anything, and only from a pre-approved list of modules.
+- **Exploitability-first ranking** — findings scored by real danger + ease, not raw CVSS.
+- **Explained decisions** — each recommendation comes with the Mind's reason and a confidence score.
+- **Live attack-path graph** — the compromise path drawn as hosts fall.
+- **Full transparency log** — every action, including failures. Nothing hidden.
+- **Bilingual reports** — EN + AR, with risk chart, impact, and remediation. Export to PDF/JSON.
+- **Safety controls** — network allowlist, access-key on every action, and a kill switch.
 
-Because the AI can never execute code itself, Pentivo stays safe and auditable even
-as the intelligence gets more capable.
+## 🧠 How it works
 
----
-
-## Key features
-
-- **Human-in-the-loop by design** — recon and assessment run automatically and then
-  **stop**. Nothing is exploited until a human picks a target and approves it.
-- **Smart prioritization** — findings are ranked by a blend of danger and real
-  exploitability (not just raw CVSS), so what's actually reachable rises to the top.
-- **AI-explained decisions** — for each recommendation the Mind gives a short reason
-  and a confidence score; the real AI decision is visible, not a black box.
-- **Live attack-path graph** — the compromise path is drawn in real time as hosts
-  fall.
-- **Full transparency log** — every action, including the ones that failed, is
-  recorded. Nothing is hidden.
-- **Ask Pentivo** — an advisory assistant that explains findings and summarizes the
-  session in plain language (read-only — it never runs an exploit).
-- **Professional reporting** — bilingual (English + Arabic) report with risk chart,
-  per-finding impact and remediation, and mapping to local frameworks (NCA, EG-FinCSF).
-  Exportable to PDF and JSON.
-- **Retest / session diff** — compare two runs to prove what was fixed.
-- **Safety controls** — network allowlist, access-key gating on every action, and a
-  Kill Switch.
-
----
-
-## How it works
-
-```
-   ┌──────────┐   ┌───────────┐   ┌──────────┐   ┌────────────┐   ┌──────────┐
-   │  Recon   │──▶│ CVE lookup│──▶│ The Mind │──▶│  Ranking   │──▶│  Review  │
-   │ scan+enum│   │ (local DB)│   │ (AI rate)│   │ (priority) │   │  (human) │
-   └──────────┘   └───────────┘   └──────────┘   └────────────┘   └────┬─────┘
-        automatic, read-only — stops here and waits for you             │ approve
-                                                                        ▼
-                                              ┌───────────┐      ┌──────────────┐
-                                              │  Report   │◀─────│  The Hand    │
-                                              │ (EN + AR) │      │ fixed executor│
-                                              └───────────┘      └──────────────┘
+```mermaid
+flowchart LR
+    A[Recon<br/>scan + enum] --> B[CVE lookup<br/>local DB]
+    B --> C[The Mind<br/>AI assesses]
+    C --> D[Ranking<br/>exploitability]
+    D --> E{You<br/>approve?}
+    E -->|yes| F[The Hand<br/>executor]
+    F --> G[Report<br/>EN + AR]
+    E -->|no| D
+    classDef mind fill:#8B7CF6,stroke:#6D5DD3,color:#fff
+    classDef hand fill:#00C896,stroke:#0E8F6F,color:#04231B
+    class C mind
+    class F hand
 ```
 
-1. You enter a target network. Pentivo discovers hosts, enumerates services, maps
-   each service to its known vulnerabilities, has the Mind assess every finding, and
-   ranks them — then **stops**.
-2. You pick a host and approve a recommended exploit (or choose another).
-3. The Hand runs that one module. Pentivo analyzes the result (shell? root?) and
-   recommends the next step.
-4. When you're done, Pentivo generates the report.
+## 🏗️ Architecture
 
----
-
-## Architecture
-
-Three machines (on one local network for the lab):
-
-| Role | Runs |
+| Machine | Runs |
 |---|---|
-| **Backend** | FastAPI backend, the Mind (AI decision engine), ranking, reporting, database, dashboard |
-| **Agent** (Kali) | Scanning (Nmap) and the Hand (Metasploit executor), reachable on port 8001 |
-| **AI** (optional) | Ollama, if running the Mind locally instead of Azure |
+| **Backend** | API · the Mind · ranking · reporting · database · dashboard |
+| **Agent** (Kali) | Nmap scanning · the Hand (Metasploit executor) — port `8001` |
+| **AI** (optional) | Ollama, for running the Mind locally instead of Azure |
 
-The design is built around **three pluggable layers** so new capabilities slot in
-without a rebuild:
+Three pluggable layers — **vulnerability source → decision engine → executor** — so new capabilities slot in without a rebuild.
 
-1. **Vulnerability source** — Nmap + a local vulnerability knowledge base today; a
-   web scanner later.
-2. **Decision engine** — the Mind. Fixed interface; takes a normalized finding from
-   any source.
-3. **Execution dispatcher** — the Hand. Metasploit today; other executors later.
-
----
-
-## Setup
-
-**Prerequisites:** Python 3.11+, Nmap and Metasploit (on the Agent machine), and
-either an Azure OpenAI deployment or a local Ollama model.
+## ⚡ Quick start
 
 ```bash
-# on each machine
-git clone https://github.com/YusufSamra/Pentivo.git
-cd Pentivo
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+git clone https://github.com/YusufSamra/Pentivo.git && cd Pentivo
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -U -r requirements.txt
-
-# configure
-cp .env.example .env               # then fill in your values
+cp .env.example .env                                  # then fill in your values
 ```
-
-Fill `.env` with your AI engine (Azure or Ollama), the Metasploit RPC password, the
-lab network range, and an access key. See `.env.example` for every setting.
-
-**Run:**
 
 ```bash
-# Agent (Kali): start Metasploit RPC + the agent
+# Agent (Kali): Metasploit RPC + agent
 ./start_kali.sh
-
-# Backend (Windows): start the API
-start_windows.bat                  # or: uvicorn backend.main:app --port 8000
+# Backend (Windows): the API
+uvicorn backend.main:app --port 8000
 ```
 
-Open `frontend/dashboard.html`, set the backend URL and access key in **Settings**,
-and run a recon.
+Open `frontend/dashboard.html`, set the backend URL + access key in **Settings**, and run a recon.
 
----
+## 🛡️ Safety
 
-## Safety model
-
-- The AI only decides; a fixed, reviewable executor is the only thing that acts.
-- The executor refuses any target outside the configured network allowlist.
-- Every exploit, brute-force, and kill action requires the access key.
-- Full action log (including failures) for accountability.
-
----
-
-## Tech stack
-
-FastAPI · LangChain (Ollama / Azure OpenAI) · Nmap · Metasploit (pymetasploit3) ·
-SQLite · vanilla JS dashboard with vis-network.
-
----
-
-## Disclaimer
-
-Pentivo is for **authorized** security testing only — on systems you own or have
-explicit written permission to test. You are responsible for how you use it.
+The Mind only decides — a fixed executor is the only thing that acts, and it refuses any target outside the configured network. Every exploit, brute-force, and kill action requires the access key. For **authorized testing only** — on systems you own or have written permission to test.

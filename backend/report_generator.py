@@ -52,6 +52,56 @@ def _remediation(cve_id):
     )
 
 
+# Ready-to-run fix artifacts. Pentivo PREPARES these; a human reviews and runs them.
+# Pentivo never applies them to the target itself (stays within the pentest scope).
+REMEDIATION_SCRIPT_MAP = {
+    "CVE-2011-2523": {
+        "shell": "# vsftpd 2.3.4 shipped backdoored — reinstall a clean build from a trusted repo\nsudo apt-get purge -y vsftpd\nsudo apt-get update && sudo apt-get install -y vsftpd\nsudo systemctl restart vsftpd",
+        "ansible": "- name: Remediate CVE-2011-2523 (vsftpd backdoor)\n  hosts: target\n  become: true\n  tasks:\n    - name: Reinstall clean vsftpd\n      ansible.builtin.apt: { name: vsftpd, state: latest, update_cache: true }\n    - name: Restart vsftpd\n      ansible.builtin.service: { name: vsftpd, state: restarted }",
+    },
+    "CVE-2007-2447": {
+        "shell": "# Samba username-map-script injection — upgrade and remove the unsafe option\nsudo apt-get update && sudo apt-get install --only-upgrade -y samba\nsudo sed -i '/username map script/d' /etc/samba/smb.conf\nsudo systemctl restart smbd",
+        "ansible": "- name: Remediate CVE-2007-2447 (Samba usermap)\n  hosts: target\n  become: true\n  tasks:\n    - name: Upgrade samba\n      ansible.builtin.apt: { name: samba, state: latest, update_cache: true }\n    - name: Remove unsafe username map script\n      ansible.builtin.lineinfile: { path: /etc/samba/smb.conf, regexp: 'username map script', state: absent }\n    - name: Restart smbd\n      ansible.builtin.service: { name: smbd, state: restarted }",
+    },
+    "CVE-2010-2075": {
+        "shell": "# UnrealIRCd backdoored tarball — reinstall from a verified source and verify checksums\n# Remove the current build, download UnrealIRCd from the official site, verify the GPG signature, then reinstall.",
+        "ansible": "- name: Remediate CVE-2010-2075 (UnrealIRCd backdoor)\n  hosts: target\n  tasks:\n    - name: Manual step\n      ansible.builtin.debug:\n        msg: 'Reinstall UnrealIRCd from the official source and verify its GPG signature/checksum before use.'",
+    },
+    "CVE-2004-2687": {
+        "shell": "# distccd allows unauthenticated command execution by design — disable or restrict it\nsudo systemctl stop distcc 2>/dev/null || sudo service distcc stop\n# bind only to trusted hosts via --allow, or remove it:\nsudo apt-get purge -y distcc",
+        "ansible": "- name: Remediate CVE-2004-2687 (distccd)\n  hosts: target\n  become: true\n  tasks:\n    - name: Remove distcc\n      ansible.builtin.apt: { name: distcc, state: absent }",
+    },
+    "CVE-2015-3306": {
+        "shell": "# ProFTPD mod_copy — upgrade and disable mod_copy if unused\nsudo apt-get update && sudo apt-get install --only-upgrade -y proftpd-basic\n# comment the mod_copy line in /etc/proftpd/modules.conf, then:\nsudo systemctl restart proftpd",
+        "ansible": "- name: Remediate CVE-2015-3306 (ProFTPD mod_copy)\n  hosts: target\n  become: true\n  tasks:\n    - name: Upgrade proftpd\n      ansible.builtin.apt: { name: proftpd-basic, state: latest, update_cache: true }",
+    },
+    "CVE-2020-1938": {
+        "shell": "# Tomcat Ghostcat (AJP) — set a secret on the AJP connector or disable it if unused\n# In server.xml, on the AJP Connector add secretRequired=\"true\" secret=\"<strong-secret>\",\n# or remove/comment the AJP Connector (port 8009), then restart Tomcat.",
+        "ansible": "- name: Remediate CVE-2020-1938 (Tomcat Ghostcat)\n  hosts: target\n  tasks:\n    - name: Manual step\n      ansible.builtin.debug:\n        msg: 'Secure or disable the AJP connector (port 8009) in server.xml, then restart Tomcat.'",
+    },
+    "CVE-2017-0144": {
+        "shell": "# EternalBlue (SMBv1) — run in an elevated PowerShell on the Windows host:\nSet-SmbServerConfiguration -EnableSMB1Protocol $false -Force\nDisable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart\n# then install the MS17-010 / latest cumulative security update via Windows Update.",
+        "ansible": "- name: Remediate CVE-2017-0144 (EternalBlue / SMBv1)\n  hosts: windows\n  tasks:\n    - name: Disable SMBv1\n      ansible.windows.win_shell: Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force\n    - name: Install security updates\n      ansible.windows.win_updates: { category_names: ['SecurityUpdates'] }",
+    },
+    "CVE-2008-4250": {
+        "shell": "# MS08-067 — install the MS08-067 / latest cumulative update via Windows Update,\n# and restrict SMB (445) to trusted hosts via the Windows firewall.",
+        "ansible": "- name: Remediate CVE-2008-4250 (MS08-067)\n  hosts: windows\n  tasks:\n    - name: Install security updates\n      ansible.windows.win_updates: { category_names: ['SecurityUpdates'] }",
+    },
+}
+
+
+def _fix_script(cve_id, product=None, service=None):
+    """Return {shell, ansible} fix artifacts for a finding — a human reviews and runs them."""
+    entry = REMEDIATION_SCRIPT_MAP.get(cve_id)
+    if entry:
+        return entry
+    base = (product or service or "").strip().split(" ")[0].lower() or "<package>"
+    return {
+        "shell": f"# Review before running. Update the affected component and restrict exposure.\nsudo apt-get update && sudo apt-get install --only-upgrade -y {base}\nsudo systemctl restart {base} 2>/dev/null || true\n# If this is an app/appliance, apply the vendor's patch for {cve_id} instead.",
+        "ansible": f"- name: Remediate {cve_id}\n  hosts: target\n  become: true\n  tasks:\n    - name: Upgrade {base}\n      ansible.builtin.apt:\n        name: {base}\n        state: latest\n        update_cache: true",
+    }
+
+
 def _impact(severity):
     return IMPACT_MAP.get((severity or "").upper(), "Impact depends on the surrounding environment and exposure.")
 
@@ -152,6 +202,7 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
         ref = (f'<a href="https://nvd.nist.gov/vuln/detail/{_e(cve)}">{_e(cve)} — NVD</a>'
                if cve else "—")
         status = "Confirmed exploitable" if f.get("ready_to_execute") else "Not confirmed"
+        fx = _fix_script(f.get("cve_id"), f.get("product"), f.get("service"))
         detail_cards += f"""
         <div class="finding">
             <div class="finding-head" style="border-left:5px solid {color};">
@@ -169,6 +220,13 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
             <div class="sec"><b>Description</b><p>{_description(f)}</p></div>
             <div class="sec"><b>Impact</b><p>{_impact(f.get('severity'))}</p></div>
             <div class="sec"><b>Remediation</b><p>{_e(_remediation(f.get('cve_id')))}</p></div>
+            <div class="sec"><b>Fix script — review before running</b>
+                <p style="font-size:12px;color:#5B6B82;margin:0 0 6px;">Pentivo prepares the fix; a human reviews and runs it. Pentivo never changes the target itself.</p>
+                <pre style="background:#0d1117;color:#c9d1d9;padding:10px;border-radius:6px;overflow:auto;font-size:12px;line-height:1.5;margin:0 0 8px;"># shell
+{_e(fx['shell'])}</pre>
+                <pre style="background:#0d1117;color:#c9d1d9;padding:10px;border-radius:6px;overflow:auto;font-size:12px;line-height:1.5;margin:0;"># ansible
+{_e(fx['ansible'])}</pre>
+            </div>
             <div class="sec"><b>Reference</b><p>{ref}</p></div>
         </div>"""
     if not detail_cards:
