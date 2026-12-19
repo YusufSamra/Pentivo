@@ -13,6 +13,14 @@ PENTIVO_KEY = os.getenv("PENTIVO_KEY", "change-me")
 AGENT_KEY = os.getenv("AGENT_KEY", "") or PENTIVO_KEY
 ALLOWED_NETWORK_CIDR = os.getenv("ALLOWED_NETWORK_CIDR", "192.168.243.0/24")
 
+# Which web origins may call the API from a browser. Default "*" keeps the
+# dashboard working when opened directly as a file. To lock it down, set
+# CORS_ALLOWED_ORIGINS to your dashboard's address, e.g.
+# "http://localhost:8000,http://127.0.0.1:8000".
+CORS_ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",") if o.strip()
+] or ["*"]
+
 # --- AI Service ---
 # AI_MODE: "local" = Ollama, "azure" = Azure OpenAI
 AI_MODE = os.getenv("AI_MODE", "local").lower()

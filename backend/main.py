@@ -12,7 +12,7 @@ from backend.report_generator import generate_html_report, generate_pdf_report
 from backend.retest import generate_retest_html
 from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_recon_pipeline
-from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY, AGENT_KEY
+from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY, AGENT_KEY, CORS_ALLOWED_ORIGINS
 
 # Every call to the Kali agent carries the shared key. The agent refuses
 # requests without it, so the executor can't be driven by anyone who merely
@@ -47,10 +47,13 @@ start_scheduler()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # Lockable via CORS_ALLOWED_ORIGINS in .env. Methods and headers are
+    # restricted to only what the dashboard actually uses, so a browser on a
+    # malicious site cannot probe the API with arbitrary verbs/headers.
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["X-Pentivo-Key", "Content-Type"],
 )
 
 
