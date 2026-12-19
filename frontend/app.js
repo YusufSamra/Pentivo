@@ -337,7 +337,14 @@ function renderDecision(host) {
     html += `<div class="choices-label">All vulnerabilities on this host (pick yourself)</div>`;
     vulns.forEach(v => {
         const canExploit = v.ready_to_execute && v.exploit_info && !state.readonly;
-        const btn = canExploit ? `<button class="exploit-btn sm" onclick="exploitVuln(${v._idx})">Exploit</button>` : `<span class="badge notready">no module</span>`;
+        let btn;
+        if (canExploit) {
+            btn = `<button class="exploit-btn sm" onclick="exploitVuln(${v._idx})">Exploit</button>`;
+        } else if (v.cve_id && !state.readonly) {
+            btn = `<button class="exploit-btn sm" style="background:transparent;border:1px solid var(--line);color:var(--ink-2)" title="Try a module from Metasploit's catalog (needs MSF_CATALOG_FALLBACK on the agent)" onclick="exploitVuln(${v._idx})">Try catalog</button>`;
+        } else {
+            btn = `<span class="badge notready">no module</span>`;
+        }
         const why = [];
         if (v.mitre && v.mitre.id) why.push(v.mitre.id + (v.mitre.name ? " · " + v.mitre.name : ""));
         if (v.reasoning) { let r = String(v.reasoning); if (r.length > 160) r = r.slice(0, 160) + "…"; why.push(r); }
@@ -365,6 +372,12 @@ function renderDecision(host) {
                 <button class="exploit-btn sm" style="background:var(--mind)" onclick="bruteForce('${esc(s.service)}', ${s.port}, '${host}')">Brute force</button>
             </div>`;
         });
+    }
+    const isDC = vulns.some(v => [88, 389, 464].includes(Number(v.port)) || /kerberos|ldap/i.test(v.service || ""));
+    if (isDC && !state.readonly) {
+        html += `<div class="choices-label">Active Directory</div>`;
+        html += `<div class="choice-row"><div><span class="cve">Kerberoasting</span> <span class="muted">needs domain creds</span></div>
+            <button class="exploit-btn sm" style="background:var(--mind)" onclick="kerberoastAD('${host}')">🎯 Kerberoast</button></div>`;
     }
     html += `<div id="result-log"></div>`;
     pane.innerHTML = html;
@@ -399,7 +412,7 @@ async function getAIRecommendation(host, candidates) {
 async function exploitVuln(idx) {
     const item = state.ranked[idx];
     if (!item) return;
-    if (!item.exploit_info) { showError("No module", "This vulnerability has no mapped exploit module."); return; }
+    // exploit_info may be empty for catalog-resolved CVEs — the agent resolves the module by cve_id.
     document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
     appendLog(`<div class="log-item running">⏳ Exploiting ${item.cve_id} on ${item.host}…</div>`);
     setStatus("Exploiting " + item.cve_id + " on " + item.host + "…");
@@ -407,7 +420,7 @@ async function exploitVuln(idx) {
         const res = await fetch(`${API_BASE}/exploit`, {
             method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
             body: JSON.stringify({
-                session_id: state.sessionId, target: item.host, exploit_info: item.exploit_info,
+                session_id: state.sessionId, target: item.host, exploit_info: item.exploit_info || {},
                 cve_id: item.cve_id, ranked: state.ranked, current_index: idx,
             }),
         });
@@ -450,6 +463,12 @@ async function bruteForce(service, port, host) {
             appendLog(`<div class="log-item root"><div class="log-title">🔑 Credentials found — ${esc(service)}</div><div class="mono">${creds}</div></div>`);
             setStatus("Found credentials on " + service + "."); showSuccess("Credentials found", service + " — " + data.credentials.length + " valid login(s).");
             logAttempt("Brute force", host, service, "Credentials found", "success");
+            const first = String(data.credentials[0] || "");
+            const ci = first.indexOf(":");
+            const cu = ci >= 0 ? first.slice(0, ci) : first;
+            const cp = ci >= 0 ? first.slice(ci + 1) : "";
+            appendLog(`<div class="post-ex-bar"><button class="exploit-btn sm" onclick="exploitWithCreds('${esc(host)}','${esc(service)}',${port || 'null'},'${encodeURIComponent(cu)}','${encodeURIComponent(cp)}')">🔓 Exploit with these creds</button></div>`);
+            appendLog(`<div class="post-ex-bar"><button class="exploit-btn sm" style="background:var(--mind)" onclick="reuseCreds('${esc(service)}',${port || 'null'},'${encodeURIComponent(cu)}','${encodeURIComponent(cp)}')">♻️ Reuse these creds on all hosts</button></div>`);
         } else {
             appendLog(`<div class="log-item fail"><div class="log-title">🔒 No credentials found — ${esc(service)}</div></div>`);
             setStatus("No credentials found on " + service + "."); logAttempt("Brute force", host, service, "No credentials", "fail");
@@ -459,6 +478,31 @@ async function bruteForce(service, port, host) {
     } finally {
         document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false);
     }
+}
+
+async function exploitWithCreds(host, service, port, uEnc, pEnc) {
+    const username = decodeURIComponent(uEnc), password = decodeURIComponent(pEnc);
+    document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
+    appendLog(`<div class="log-item running">⏳ Authenticated exploit on ${esc(host)} (${esc(service)}) as ${esc(username)}…</div>`);
+    setStatus("Running authenticated exploit on " + host + "…");
+    try {
+        const res = await fetch(`${API_BASE}/exploit_creds`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({
+                session_id: state.sessionId, target: host, service: service, port: port,
+                username: username, password: password, ranked: state.ranked, current_index: 0,
+            }),
+        });
+        if (failedResponse(res)) { setStatus("Authenticated exploit failed."); return; }
+        const data = await res.json();
+        const er = data.execution_result || {};
+        const ok = er.session_created || er.success;
+        appendLog(`<div class="log-item ${ok ? 'root' : 'fail'}"><div class="log-title">${ok ? '🔓 Authenticated exploit succeeded' : '✖ Authenticated exploit failed'} — ${esc(service)}</div></div>`);
+        if (er.session_id) appendLog(`<div class="post-ex-bar"><button class="exploit-btn sm" onclick="postExploit('${er.session_id}', '${esc(host)}')">🔎 Gather intel (post-exploit)</button></div>`);
+        logAttempt("Authed exploit", host, service, ok ? "Session" : "Failed", ok ? "success" : "fail");
+        setStatus("Finished authenticated exploit.");
+    } catch (e) { networkError(); setStatus("Authenticated exploit failed."); }
+    finally { document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false); }
 }
 
 function appendLog(html) { const log = document.getElementById("result-log"); if (log) log.insertAdjacentHTML("beforeend", html); }
@@ -558,6 +602,7 @@ async function loadSessionsTable() {
                 <td>
                     <button class="btn btn-ghost btn-sm" onclick="openReport(${s.id},'bi')">AR+EN</button>
                     <button class="btn btn-ghost btn-sm" onclick="openReport(${s.id},'en')">EN</button>
+                    <button class="btn btn-ghost btn-sm" onclick="downloadPdf(${s.id})">PDF</button>
                     <button class="btn btn-ghost btn-sm" onclick="window.open('${API_BASE}/sessions/${s.id}/export','_blank')">JSON</button>
                 </td>
             </tr>`).join("");
@@ -566,6 +611,24 @@ async function loadSessionsTable() {
     }
 }
 function openReport(sid, lang) { const q = lang === "en" ? "?lang=en" : ""; window.open(`${API_BASE}/sessions/${sid}/report${q}`, "_blank"); }
+async function downloadPdf(sid) {
+    try {
+        const r = await fetch(`${API_BASE}/sessions/${sid}/report.pdf`);
+        if (!r.ok) {
+            let detail = "PDF export failed on the server.";
+            try { detail = (await r.json()).detail || detail; } catch (_) {}
+            showError("PDF not available", detail + " You can still open the report and use Print / Save as PDF.");
+            return;
+        }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `pentivo_report_${sid}.pdf`;
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+        showSuccess("PDF downloaded", `Report for session #${sid} saved.`);
+    } catch (e) { networkError(e); }
+}
 function exportSession() { if (!state.sessionId) { showError("No session", "Run recon first."); return; } window.open(`${API_BASE}/sessions/${state.sessionId}/export`, "_blank"); }
 function viewReport(lang) { if (!state.sessionId) { showError("No session", "Run recon first to generate a report."); return; } openReport(state.sessionId, lang); }
 function runRetest() {
@@ -667,7 +730,163 @@ function renderPostExploit(host, data) {
     if (intel.passwd) body += `<div><b>/etc/passwd:</b><div class="mono">${esc(intel.passwd)}</div></div>`;
     const hintsHtml = hints.map(h => `<li>${esc(h)}</li>`).join("");
     const cls = data.is_root ? "root" : "shell";
-    appendLog(`<div class="log-item ${cls}"><div class="log-title">🔎 Post-exploitation — ${esc(host)}${data.is_root ? " [ROOT]" : ""}</div>${body}<div class="privesc-box"><b>⬆️ Privilege-escalation paths:</b><ul>${hintsHtml}</ul></div></div>`);
+    const lootBtn = data.session_id ? `<div class="post-ex-bar"><button class="exploit-btn sm" onclick="gatherLoot('${data.session_id}','${esc(host)}')">🔑 Dump credentials & loot</button></div>` : "";
+    const privescBtn = (data.session_id && !data.is_root) ? `<div class="post-ex-bar"><button class="exploit-btn sm" onclick="suggestPrivesc('${data.session_id}','${esc(host)}')">⬆️ Suggest privilege escalation</button></div>` : "";
+    const pivotBtn = data.session_id ? `<div class="post-ex-bar"><button class="exploit-btn sm" onclick="pivotHost('${data.session_id}','${esc(host)}')">🔀 Pivot &amp; scan deeper subnet</button></div>` : "";
+    appendLog(`<div class="log-item ${cls}"><div class="log-title">🔎 Post-exploitation — ${esc(host)}${data.is_root ? " [ROOT]" : ""}</div>${body}<div class="privesc-box"><b>⬆️ Privilege-escalation paths:</b><ul>${hintsHtml}</ul></div>${lootBtn}${privescBtn}${pivotBtn}</div>`);
+}
+
+async function gatherLoot(sessionId, host) {
+    appendLog(`<div class="log-item running">🔑 Dumping credentials & loot on ${esc(host)} (session ${sessionId})…</div>`);
+    setStatus("Gathering credentials on " + host + "…");
+    try {
+        const res = await fetch(`${API_BASE}/loot`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: sessionId, target: host, scan_session_id: state.sessionId }),
+        });
+        if (failedResponse(res)) { setStatus("Loot failed."); return; }
+        const data = await res.json();
+        renderLoot(host, data);
+        logAttempt("Loot", host, "session " + sessionId, data.success ? "Credentials gathered" : "Failed", data.success ? "success" : "fail");
+        setStatus("Credential gathering on " + host + " done.");
+    } catch (e) { networkError(); setStatus("Loot failed."); }
+}
+
+function renderLoot(host, data) {
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Loot failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const loot = data.loot || {}, summary = data.credentials_summary || [];
+    const summaryHtml = summary.map(s => `<li>${esc(s)}</li>`).join("");
+    let detail = "";
+    if (loot.shadow) detail += `<div><b>/etc/shadow:</b><div class="mono">${esc(loot.shadow)}</div></div>`;
+    if (loot.ssh_keys) detail += `<div><b>SSH private keys:</b><div class="mono">${esc(loot.ssh_keys)}</div></div>`;
+    if (loot.cred_grep) detail += `<div><b>Credentials in files:</b><div class="mono">${esc(loot.cred_grep)}</div></div>`;
+    const cls = data.has_hashes ? "root" : "shell";
+    appendLog(`<div class="log-item ${cls}"><div class="log-title">🔑 Credentials & loot — ${esc(host)}</div><div class="privesc-box"><b>Summary:</b><ul>${summaryHtml}</ul></div>${detail}</div>`);
+}
+
+async function suggestPrivesc(sessionId, host) {
+    appendLog(`<div class="log-item running">⬆️ Suggesting privilege-escalation exploits for session ${sessionId}…</div>`);
+    setStatus("Suggesting privilege escalation on " + host + "…");
+    try {
+        const res = await fetch(`${API_BASE}/privesc_suggest`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: sessionId, target: host }),
+        });
+        if (failedResponse(res)) { setStatus("Privesc suggestion failed."); return; }
+        const data = await res.json();
+        renderPrivescSuggestions(host, sessionId, data);
+        setStatus("Privesc suggestions ready.");
+    } catch (e) { networkError(); setStatus("Privesc suggestion failed."); }
+}
+
+function renderPrivescSuggestions(host, sessionId, data) {
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Privesc suggestion failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const mods = data.suggested || [];
+    if (!mods.length) { appendLog(`<div class="log-item"><div class="log-title">⬆️ No applicable local privesc exploits were suggested.</div></div>`); return; }
+    const rows = mods.map(m => `<div class="choice-row"><span class="mono">${esc(m)}</span><button class="exploit-btn sm" onclick="runPrivesc('${sessionId}','${esc(host)}','${esc(m)}')">Run</button></div>`).join("");
+    appendLog(`<div class="log-item"><div class="log-title">⬆️ Suggested privilege-escalation exploits — pick one</div>${rows}</div>`);
+}
+
+async function runPrivesc(sessionId, host, module) {
+    appendLog(`<div class="log-item running">⬆️ Escalating via ${esc(module)}…</div>`);
+    setStatus("Running privilege escalation on " + host + "…");
+    document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = true);
+    try {
+        const res = await fetch(`${API_BASE}/privesc_run`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: sessionId, module: module, target: host, scan_session_id: state.sessionId }),
+        });
+        if (failedResponse(res)) { setStatus("Privesc failed."); return; }
+        const data = await res.json();
+        const ok = data.success, root = data.is_root;
+        appendLog(`<div class="log-item ${root ? 'root' : (ok ? 'shell' : 'fail')}"><div class="log-title">${root ? '👑 Escalated to ROOT' : (ok ? '⬆️ New session gained' : '✖ Privesc failed')} — ${esc(module)}</div>${data.error ? `<div class="mono">${esc(data.error)}</div>` : ""}</div>`);
+        if (ok && data.session_id) appendLog(`<div class="post-ex-bar"><button class="exploit-btn sm" onclick="postExploit('${data.session_id}', '${esc(host)}')">🔎 Gather intel (new session)</button></div>`);
+        logAttempt("Privesc", host, module, root ? "Root" : (ok ? "Session" : "Failed"), ok ? "success" : "fail");
+        setStatus("Privilege escalation done.");
+    } catch (e) { networkError(); setStatus("Privesc failed."); }
+    finally { document.querySelectorAll(".exploit-btn").forEach(b => b.disabled = false); }
+}
+
+async function reuseCreds(service, port, uEnc, pEnc) {
+    const username = decodeURIComponent(uEnc), password = decodeURIComponent(pEnc);
+    const hosts = [...new Set(state.ranked.map(f => f.host).filter(Boolean))];
+    if (!hosts.length) { showError("No hosts", "Run a recon first so there are hosts to try."); return; }
+    appendLog(`<div class="log-item running">♻️ Trying '${esc(username)}' on ${hosts.length} host(s) over ${esc(service)}…</div>`);
+    setStatus("Reusing credentials across hosts…");
+    try {
+        const res = await fetch(`${API_BASE}/cred_reuse`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: state.sessionId, username, password, hosts, service, port }),
+        });
+        if (failedResponse(res)) { setStatus("Credential reuse failed."); return; }
+        const data = await res.json();
+        renderReuse(service, data);
+        logAttempt("Cred reuse", (data.successful_hosts || []).join(", ") || "—", service, (data.successful_hosts || []).length + " host(s)", (data.successful_hosts || []).length ? "success" : "info");
+        setStatus("Credential reuse done.");
+    } catch (e) { networkError(); setStatus("Credential reuse failed."); }
+}
+
+function renderReuse(service, data) {
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Reuse failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const hits = data.successful_hosts || [];
+    const pth = data.is_hash ? " (Pass-the-Hash)" : "";
+    if (!hits.length) { appendLog(`<div class="log-item"><div class="log-title">♻️ Credentials didn't work on other hosts${pth} — ${esc(service)}</div></div>`); return; }
+    const rows = hits.map(h => `<li class="mono">${esc(h)}</li>`).join("");
+    appendLog(`<div class="log-item root"><div class="log-title">♻️ Credential reuse${pth} — works on ${hits.length} host(s) over ${esc(service)}</div><ul>${rows}</ul></div>`);
+}
+
+async function pivotHost(sessionId, host) {
+    const subnet = prompt("Subnet to scan through this host (CIDR), e.g. 10.0.0.0/24");
+    if (!subnet) return;
+    appendLog(`<div class="log-item running">🔀 Pivoting through ${esc(host)} into ${esc(subnet)}…</div>`);
+    setStatus("Pivoting through " + host + "…");
+    try {
+        const res = await fetch(`${API_BASE}/pivot`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: sessionId, subnet: subnet, scan_session_id: state.sessionId }),
+        });
+        if (failedResponse(res)) { setStatus("Pivot failed."); return; }
+        const data = await res.json();
+        renderPivot(host, data);
+        logAttempt("Pivot", host, subnet, (data.hosts_found || 0) + " host(s)", (data.hosts_found || 0) ? "success" : "info");
+        setStatus("Pivot scan done.");
+    } catch (e) { networkError(); setStatus("Pivot failed."); }
+}
+
+function renderPivot(host, data) {
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Pivot failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const disc = data.discovered || {};
+    const keys = Object.keys(disc);
+    if (!keys.length) { appendLog(`<div class="log-item"><div class="log-title">🔀 Pivot into ${esc(data.subnet)} — no new hosts found</div></div>`); return; }
+    const rows = keys.map(h => `<li class="mono">${esc(h)} — ports ${esc(disc[h].join(", "))}</li>`).join("");
+    appendLog(`<div class="log-item root"><div class="log-title">🔀 Pivot into ${esc(data.subnet)} — ${keys.length} new host(s) via ${esc(host)}</div><ul>${rows}</ul></div>`);
+}
+
+async function kerberoastAD(host) {
+    const domain = prompt("AD domain (e.g. CORP.LOCAL)"); if (!domain) return;
+    const username = prompt("Domain username (any valid account)"); if (!username) return;
+    const password = prompt("Password for " + username) || "";
+    appendLog(`<div class="log-item running">🎯 Kerberoasting ${esc(host)} (${esc(domain)}) as ${esc(username)}…</div>`);
+    setStatus("Kerberoasting " + host + "…");
+    try {
+        const res = await fetch(`${API_BASE}/kerberoast`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ session_id: state.sessionId, dc_ip: host, domain, username, password }),
+        });
+        if (failedResponse(res)) { setStatus("Kerberoast failed."); return; }
+        const data = await res.json();
+        renderKerberoast(host, data);
+        logAttempt("Kerberoast", host, domain, (data.hashes_found || 0) + " hash(es)", (data.hashes_found || 0) ? "success" : "info");
+        setStatus("Kerberoast done.");
+    } catch (e) { networkError(); setStatus("Kerberoast failed."); }
+}
+
+function renderKerberoast(host, data) {
+    if (!data.success) { appendLog(`<div class="log-item fail">❌ Kerberoast failed: ${esc(data.error || "unknown")}</div>`); return; }
+    const n = data.hashes_found || 0;
+    if (!n) { appendLog(`<div class="log-item"><div class="log-title">🎯 Kerberoast — no SPN hashes returned (check the creds/domain, or the account has no SPNs)</div></div>`); return; }
+    const rows = (data.hashes || []).map(h => `<li class="mono" style="word-break:break-all">${esc(String(h).slice(0, 120))}…</li>`).join("");
+    appendLog(`<div class="log-item root"><div class="log-title">🎯 Kerberoast — ${n} crackable hash(es) from ${esc(data.domain)}</div><div class="muted">${esc(data.note || "")}</div><ul>${rows}</ul></div>`);
 }
 
 /* ========================= AI engine (live switch + real label) ========================= */
@@ -696,8 +915,46 @@ async function switchEngine(mode) {
     } catch (e) { networkError(); }
 }
 
+/* ========================= scheduled scans ========================= */
+async function loadSchedules() {
+    try {
+        const r = await fetch(`${API_BASE}/schedules`);
+        if (!r.ok) return;
+        const d = await r.json();
+        const el = document.getElementById("sched-list");
+        if (!el) return;
+        const items = d.schedules || [];
+        el.innerHTML = items.length ? items.map(s =>
+            `<div class="choice-row"><span class="mono">${esc(s.target)} · every ${s.interval_hours}h${s.last_run ? "" : " · pending"}</span><button class="btn btn-ghost btn-sm" onclick="removeSchedule(${s.id})">Remove</button></div>`
+        ).join("") : `<p class="muted">No scheduled scans.</p>`;
+    } catch (e) { /* backend not up yet */ }
+}
+async function addSchedule() {
+    const target = (document.getElementById("sched-target").value || "").trim();
+    const interval = parseFloat(document.getElementById("sched-interval").value) || 24;
+    if (!target) { showError("No target", "Enter a target CIDR to schedule."); return; }
+    try {
+        const r = await fetch(`${API_BASE}/schedule`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-Pentivo-Key": apiKey() },
+            body: JSON.stringify({ target, interval_hours: interval }),
+        });
+        if (failedResponse(r)) return;
+        document.getElementById("sched-target").value = "";
+        showSuccess("Scheduled", target + " every " + interval + "h");
+        loadSchedules();
+    } catch (e) { networkError(); }
+}
+async function removeSchedule(id) {
+    try {
+        const r = await fetch(`${API_BASE}/schedule/${id}`, { method: "DELETE", headers: { "X-Pentivo-Key": apiKey() } });
+        if (failedResponse(r)) return;
+        loadSchedules();
+    } catch (e) { networkError(); }
+}
+
 /* ========================= boot ========================= */
 renderSummary();
 renderRail();
 loadEngine();
+loadSchedules();
 window.addEventListener("resize", () => { if (document.getElementById("view-attack").classList.contains("active") && network) network.redraw(); });

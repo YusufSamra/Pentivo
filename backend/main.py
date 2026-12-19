@@ -7,7 +7,8 @@ from pentest_engine.ranking_engine import rank_assessments
 from pentest_engine.decision_loop import decide_next_action
 from pentest_engine.cve_lookup import enrich_with_cves
 from fastapi.responses import HTMLResponse
-from backend.report_generator import generate_html_report
+from fastapi.responses import Response
+from backend.report_generator import generate_html_report, generate_pdf_report
 from backend.retest import generate_retest_html
 from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_recon_pipeline
@@ -34,6 +35,9 @@ def require_key(x_pentivo_key: str = Header(default="")):
         raise HTTPException(status_code=401, detail="Invalid or missing access key.")
 
 init_db()
+
+from backend.scheduler import start_scheduler, list_schedules, add_schedule, remove_schedule
+start_scheduler()
 
 app.add_middleware(
     CORSMiddleware,
@@ -231,7 +235,7 @@ def recon(request: ReconRequest):
 class ExploitRequest(BaseModel):
     session_id: int
     target: str
-    exploit_info: dict
+    exploit_info: dict = {}          # optional: empty for catalog-resolved CVEs (agent resolves by cve_id)
     cve_id: str
     ranked: list
     current_index: int
@@ -240,8 +244,8 @@ class ExploitRequest(BaseModel):
 @app.post("/exploit", dependencies=[Depends(require_key)])
 def exploit(request: ExploitRequest):
     """Phase B: تنفيذ ثغرة واحدة اخترتها انت على هدف واحد، تحليل، وتوصية بالخطوة الجاية."""
-    if not request.exploit_info:
-        raise HTTPException(status_code=400, detail="exploit_info is required.")
+    if not request.cve_id:
+        raise HTTPException(status_code=400, detail="cve_id is required.")
     try:
         exec_res = requests.post(
             f"{KALI_AGENT_URL}/execute",
@@ -263,7 +267,7 @@ def exploit(request: ExploitRequest):
             request.session_id,
             request.target,
             request.cve_id,
-            request.exploit_info.get("module"),
+            (request.exploit_info or {}).get("module") or f"catalog:{request.cve_id}",
             execution_result,
             analysis,
         )
@@ -282,6 +286,56 @@ def exploit(request: ExploitRequest):
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
 
+
+class ExploitCredsRequest(BaseModel):
+    session_id: int
+    target: str
+    service: str = ""
+    port: int | None = None
+    username: str
+    password: str = ""
+    cve_id: str = ""
+    ranked: list = []
+    current_index: int = 0
+
+
+@app.post("/exploit_creds", dependencies=[Depends(require_key)])
+def exploit_creds(request: ExploitCredsRequest):
+    """Run an authenticated exploit with brute-forced creds, then analyze + recommend next."""
+    if not request.username:
+        raise HTTPException(status_code=400, detail="username is required.")
+    try:
+        exec_res = requests.post(
+            f"{KALI_AGENT_URL}/exploit_with_creds",
+            json={"target": request.target, "service": request.service, "port": request.port,
+                  "username": request.username, "password": request.password, "cve_id": request.cve_id},
+            timeout=EXECUTION_TIMEOUT
+        )
+        exec_res.raise_for_status()
+        execution_result = exec_res.json()
+        cve_id = execution_result.get("cve_id") or request.cve_id
+
+        analysis_res = requests.post(
+            f"{KALI_AGENT_URL}/analyze_result",
+            json={"execution_result": execution_result},
+            timeout=120
+        )
+        analysis_res.raise_for_status()
+        analysis = analysis_res.json()
+
+        save_execution(
+            request.session_id, request.target, cve_id,
+            f"authed:{cve_id}", execution_result, analysis,
+        )
+
+        next_action = decide_next_action(analysis, request.ranked, request.current_index)
+        return {"execution_result": execution_result, "analysis": analysis, "next_action": next_action}
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Execution timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
 
 
 class BruteforceRequest(BaseModel):
@@ -353,6 +407,22 @@ def session_report(session_id: int, lang: str = "bi"):
     return generate_html_report(session_id, lang)
 
 
+@app.get("/sessions/{session_id}/report.pdf")
+def session_report_pdf(session_id: int, lang: str = "bi"):
+    """One-click PDF download. Falls back with a clear message if the PDF
+    engine isn't installed (the in-browser Print button still works)."""
+    try:
+        pdf_bytes = generate_pdf_report(session_id, lang)
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    filename = f"pentivo_report_{session_id}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/retest/{old_id}/{new_id}", response_class=HTMLResponse)
 def retest_report(old_id: int, new_id: int):
     return generate_retest_html(old_id, new_id)
@@ -412,6 +482,219 @@ def postexploit(request: PostExploitRequest):
         raise HTTPException(status_code=504, detail="Post-exploitation timed out.")
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class LootRequest(BaseModel):
+    session_id: Union[int, str]
+    target: str = ""
+    scan_session_id: int | None = None
+
+
+@app.post("/loot", dependencies=[Depends(require_key)])
+def loot(request: LootRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/loot",
+            json={"session_id": request.session_id, "target": request.target},
+            timeout=120,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if request.scan_session_id is not None:
+            save_execution(
+                request.scan_session_id, request.target,
+                "(loot)", "credential-gathering",
+                {"success": bool(data.get("success"))},
+                {"current_user": "-", "is_root": bool(data.get("has_hashes"))},
+            )
+        return data
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Credential gathering timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class PrivescSuggestRequest(BaseModel):
+    session_id: Union[int, str]
+    target: str = ""
+
+
+@app.post("/privesc_suggest", dependencies=[Depends(require_key)])
+def privesc_suggest(request: PrivescSuggestRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/privesc_suggest",
+            json={"session_id": request.session_id, "target": request.target},
+            timeout=120,
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Privesc suggestion timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class PrivescRunRequest(BaseModel):
+    session_id: Union[int, str]
+    module: str
+    target: str = ""
+    scan_session_id: int | None = None
+
+
+@app.post("/privesc_run", dependencies=[Depends(require_key)])
+def privesc_run(request: PrivescRunRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/privesc_run",
+            json={"session_id": request.session_id, "module": request.module, "target": request.target},
+            timeout=EXECUTION_TIMEOUT,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if request.scan_session_id is not None:
+            save_execution(
+                request.scan_session_id, request.target,
+                "(privesc)", request.module,
+                {"success": bool(data.get("success"))},
+                {"current_user": "root" if data.get("is_root") else "user",
+                 "is_root": bool(data.get("is_root"))},
+            )
+        return data
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Privesc execution timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class CredReuseRequest(BaseModel):
+    session_id: int
+    username: str
+    password: str = ""
+    hosts: list
+    service: str
+    port: int | None = None
+
+
+@app.post("/cred_reuse", dependencies=[Depends(require_key)])
+def cred_reuse(request: CredReuseRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/cred_reuse",
+            json={"username": request.username, "password": request.password,
+                  "hosts": request.hosts, "service": request.service, "port": request.port},
+            timeout=220,
+        )
+        response.raise_for_status()
+        data = response.json()
+        hits = data.get("successful_hosts") or []
+        if hits:
+            save_execution(
+                request.session_id, ", ".join(hits),
+                "(cred-reuse)", f"reuse:{request.service}",
+                {"success": True},
+                {"current_user": request.username, "is_root": False},
+            )
+        return data
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Credential reuse timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class PivotRequest(BaseModel):
+    session_id: Union[int, str]
+    subnet: str
+    scan_session_id: int | None = None
+
+
+@app.post("/pivot", dependencies=[Depends(require_key)])
+def pivot(request: PivotRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/pivot",
+            json={"session_id": request.session_id, "subnet": request.subnet},
+            timeout=280,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if request.scan_session_id is not None and data.get("hosts_found"):
+            save_execution(
+                request.scan_session_id, request.subnet,
+                "(pivot)", f"pivot:{request.subnet}",
+                {"success": True},
+                {"current_user": "-", "is_root": False},
+            )
+        return data
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Pivot scan timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class KerberoastRequest(BaseModel):
+    session_id: int
+    dc_ip: str
+    domain: str
+    username: str
+    password: str = ""
+
+
+@app.post("/kerberoast", dependencies=[Depends(require_key)])
+def kerberoast_ep(request: KerberoastRequest):
+    try:
+        response = requests.post(
+            f"{KALI_AGENT_URL}/kerberoast",
+            json={"dc_ip": request.dc_ip, "domain": request.domain,
+                  "username": request.username, "password": request.password},
+            timeout=220,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data.get("hashes_found"):
+            save_execution(
+                request.session_id, request.dc_ip,
+                "(kerberoast)", f"kerberoast:{request.domain}",
+                {"success": True},
+                {"current_user": request.username, "is_root": False},
+            )
+        return data
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Cannot reach Kali agent. Is it running?")
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="Kerberoast timed out.")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Kali agent returned an error: {e}")
+
+
+class ScheduleRequest(BaseModel):
+    target: str
+    interval_hours: float = 24
+
+
+@app.get("/schedules")
+def schedules_list():
+    return {"schedules": list_schedules()}
+
+
+@app.post("/schedule", dependencies=[Depends(require_key)])
+def schedule_add(request: ScheduleRequest):
+    return add_schedule(request.target, request.interval_hours)
+
+
+@app.delete("/schedule/{schedule_id}", dependencies=[Depends(require_key)])
+def schedule_remove(schedule_id: int):
+    return remove_schedule(schedule_id)
 
 
 class AskRequest(BaseModel):

@@ -127,6 +127,35 @@ def _get_session_info(session_id: int) -> dict:
     return {}
 
 
+def _attack_narrative(executions):
+    """Turn the ordered execution records into a readable attack-chain story."""
+    steps = []
+    for e in executions:
+        host = e.get("host", "?")
+        cve = str(e.get("cve_id", ""))
+        mod = str(e.get("module", ""))
+        ok = e.get("success")
+        root = e.get("is_root")
+        tag = cve + " " + mod
+        if not ok:
+            steps.append(f"Attempted {cve or mod} on {host} — failed.")
+        elif "post-exploit" in tag:
+            steps.append(f"Gathered intel on {host}" + (" (root access)." if root else "."))
+        elif "credential-gathering" in tag or "(loot)" in tag:
+            steps.append(f"Harvested credentials and loot from {host}.")
+        elif "privesc" in tag:
+            steps.append(f"Escalated privileges on {host}" + (" to ROOT." if root else "."))
+        elif "reuse" in tag:
+            steps.append(f"Reused captured credentials to reach {host}.")
+        elif "pivot" in tag:
+            steps.append(f"Pivoted through a compromised host into {host}.")
+        elif "kerberoast" in tag:
+            steps.append(f"Kerberoasted the domain via {host} — captured crackable hashes.")
+        else:
+            steps.append(f"Exploited {cve} on {host}" + (" and reached ROOT." if root else " and gained a shell."))
+    return steps
+
+
 def generate_html_report(session_id: int, lang: str = "bi") -> str:
     bilingual = (lang or "bi").lower() != "en"
 
@@ -251,6 +280,13 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
     if not exec_rows:
         exec_rows = ('<tr><td colspan="6" style="text-align:center;color:#999;">'
                      'No executions recorded</td></tr>')
+
+    # --- Attack-path narrative (the story of how the compromise unfolded) ---
+    narrative_steps = _attack_narrative(executions)
+    if narrative_steps:
+        narrative_html = "<ol class='roadmap'>" + "".join(f"<li>{_e(s)}</li>" for s in narrative_steps) + "</ol>"
+    else:
+        narrative_html = "<p style='color:#999;'>No actions were executed, so there is no attack path to narrate yet.</p>"
 
     # --- Remediation roadmap (ordered by priority) ---
     roadmap = ""
@@ -395,6 +431,9 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
                 <tbody>{exec_rows}</tbody>
             </table>
 
+            <h2>Attack path narrative {ar('<span class="ar-h">سرد مسار الهجوم</span>')}</h2>
+            {narrative_html}
+
             <h2>Remediation roadmap {ar('<span class="ar-h">خطة الإصلاح</span>')}</h2>
             <ol class="roadmap">{roadmap}</ol>
 
@@ -421,3 +460,22 @@ def generate_html_report(session_id: int, lang: str = "bi") -> str:
 </html>"""
 
     return html_out
+
+
+def generate_pdf_report(session_id: int, lang: str = "bi") -> bytes:
+    """Render the HTML report to a real PDF file (bytes).
+
+    Uses WeasyPrint if it is installed. If it is not, we raise a clear
+    RuntimeError instead of crashing, so the API can tell the user to either
+    install it or use the in-browser Print button (which also saves a PDF).
+    """
+    html_out = generate_html_report(session_id, lang)
+    try:
+        from weasyprint import HTML  # optional dependency
+    except Exception:
+        raise RuntimeError(
+            "PDF engine (WeasyPrint) is not installed on the server. "
+            "Install it with 'pip install weasyprint', or open the report and "
+            "use the Print / Save as PDF button."
+        )
+    return HTML(string=html_out).write_pdf()

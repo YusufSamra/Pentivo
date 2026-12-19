@@ -152,6 +152,14 @@
     <input class="set-input" value="192.168.243.0/24" disabled>
     <p class="set-hint">Set by <span class="mono" style="color:var(--ink-2)">ALLOWED_NETWORK_CIDR</span> in the backend. The executor refuses any target outside this range — a hard safety boundary.</p>
   </div>
+  <div class="set-group">
+    <h4>Scheduled scans</h4>
+    <input class="set-input" id="sched-target" placeholder="target CIDR, e.g. 192.168.243.0/24">
+    <input class="set-input" id="sched-interval" type="number" min="1" value="24" style="margin-top:6px" placeholder="every N hours">
+    <button class="exploit-btn sm" style="margin-top:8px" onclick="addSchedule()">Add schedule</button>
+    <div id="sched-list" style="margin-top:10px"></div>
+    <p class="set-hint">Pentivo re-runs recon automatically on this interval — continuous assessment without clicking Run recon.</p>
+  </div>
 </div></div></section>
 
 <!-- drawers -->
