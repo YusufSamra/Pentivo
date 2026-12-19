@@ -131,7 +131,7 @@ rewrite:
 |------|----------------|
 | `backend/main.py` | FastAPI backend; orchestrates recon, exploitation, reporting. |
 | `backend/orchestrator.py` | Recon pipeline (enumerate → CVE → AI → rank → save). |
-| `backend/cve_lookup.py` | NVD CVE lookups with a local cache. |
+| `pentest_engine/cve_lookup.py` | Maps services to CVEs via the local vuln DB + CISA KEV, with optional NVD enrichment and a cache. |
 | `backend/report_generator.py` | Bilingual (EN/AR) HTML report, attack-path narrative, and one-click PDF export. |
 | `backend/scheduler.py` | Background scheduler for recurring, unattended recon scans. |
 | `backend/database.py` | SQLite storage (sessions, findings, executions). |
