@@ -12,7 +12,13 @@ from backend.report_generator import generate_html_report, generate_pdf_report
 from backend.retest import generate_retest_html
 from fastapi.middleware.cors import CORSMiddleware
 from backend.orchestrator import run_recon_pipeline
-from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY
+from backend.config import KALI_AGENT_URL, backend_timeout_for, EXECUTION_TIMEOUT, PENTIVO_KEY, AGENT_KEY
+
+# Every call to the Kali agent carries the shared key. The agent refuses
+# requests without it, so the executor can't be driven by anyone who merely
+# reaches its port.
+_agent = requests.Session()
+_agent.headers.update({"X-Pentivo-Key": AGENT_KEY})
 from typing import Union
 from ai_service.assistant import answer_question
 from ai_service.decision_engine import get_engine, set_ai_mode
@@ -78,7 +84,7 @@ def health():
 @app.post("/scan")
 def scan(request: ScanRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/discover",
             json={"target_range": request.target_range},
             timeout=130
@@ -105,7 +111,7 @@ def scan(request: ScanRequest):
 @app.post("/enumerate")
 def enumerate(request: EnumerateRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/enumerate",
             json={"host_range": request.host_range},
             timeout=backend_timeout_for(request.host_range)        )
@@ -131,7 +137,7 @@ def enumerate(request: EnumerateRequest):
 @app.post("/analyze")
 def analyze(request: AnalyzeRequest):
     try:
-        enum_response = requests.post(
+        enum_response = _agent.post(
             f"{KALI_AGENT_URL}/enumerate",
             json={"host_range": request.host_range},
             timeout=backend_timeout_for(request.host_range)        
@@ -190,7 +196,7 @@ class AnalyzeResultRequest(BaseModel):
 @app.post("/analyze_result")
 def analyze_result(request: AnalyzeResultRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/analyze_result",
             json={"execution_result": request.execution_result},
             timeout=120     
@@ -247,7 +253,7 @@ def exploit(request: ExploitRequest):
     if not request.cve_id:
         raise HTTPException(status_code=400, detail="cve_id is required.")
     try:
-        exec_res = requests.post(
+        exec_res = _agent.post(
             f"{KALI_AGENT_URL}/execute",
             json={"target": request.target, "cve_id": request.cve_id},
             timeout=EXECUTION_TIMEOUT
@@ -255,7 +261,7 @@ def exploit(request: ExploitRequest):
         exec_res.raise_for_status()
         execution_result = exec_res.json()
 
-        analysis_res = requests.post(
+        analysis_res = _agent.post(
             f"{KALI_AGENT_URL}/analyze_result",
             json={"execution_result": execution_result},
             timeout=120
@@ -305,7 +311,7 @@ def exploit_creds(request: ExploitCredsRequest):
     if not request.username:
         raise HTTPException(status_code=400, detail="username is required.")
     try:
-        exec_res = requests.post(
+        exec_res = _agent.post(
             f"{KALI_AGENT_URL}/exploit_with_creds",
             json={"target": request.target, "service": request.service, "port": request.port,
                   "username": request.username, "password": request.password, "cve_id": request.cve_id},
@@ -315,7 +321,7 @@ def exploit_creds(request: ExploitCredsRequest):
         execution_result = exec_res.json()
         cve_id = execution_result.get("cve_id") or request.cve_id
 
-        analysis_res = requests.post(
+        analysis_res = _agent.post(
             f"{KALI_AGENT_URL}/analyze_result",
             json={"execution_result": execution_result},
             timeout=120
@@ -349,7 +355,7 @@ class BruteforceRequest(BaseModel):
 @app.post("/bruteforce", dependencies=[Depends(require_key)])
 def bruteforce(request: BruteforceRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/bruteforce",
             json={"target": request.target, "service": request.service, "port": request.port, "seeds": request.seeds},
             timeout=200
@@ -441,7 +447,7 @@ def export_session(session_id: int):
 @app.post("/kill", dependencies=[Depends(require_key)])
 def kill():
     try:
-        response = requests.post(f"{KALI_AGENT_URL}/kill", timeout=30)
+        response = _agent.post(f"{KALI_AGENT_URL}/kill", timeout=30)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.ConnectionError:
@@ -459,7 +465,7 @@ class PostExploitRequest(BaseModel):
 @app.post("/postexploit", dependencies=[Depends(require_key)])
 def postexploit(request: PostExploitRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/postexploit",
             json={"session_id": request.session_id, "target": request.target},
             timeout=90,
@@ -493,7 +499,7 @@ class LootRequest(BaseModel):
 @app.post("/loot", dependencies=[Depends(require_key)])
 def loot(request: LootRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/loot",
             json={"session_id": request.session_id, "target": request.target},
             timeout=120,
@@ -524,7 +530,7 @@ class PrivescSuggestRequest(BaseModel):
 @app.post("/privesc_suggest", dependencies=[Depends(require_key)])
 def privesc_suggest(request: PrivescSuggestRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/privesc_suggest",
             json={"session_id": request.session_id, "target": request.target},
             timeout=120,
@@ -549,7 +555,7 @@ class PrivescRunRequest(BaseModel):
 @app.post("/privesc_run", dependencies=[Depends(require_key)])
 def privesc_run(request: PrivescRunRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/privesc_run",
             json={"session_id": request.session_id, "module": request.module, "target": request.target},
             timeout=EXECUTION_TIMEOUT,
@@ -585,7 +591,7 @@ class CredReuseRequest(BaseModel):
 @app.post("/cred_reuse", dependencies=[Depends(require_key)])
 def cred_reuse(request: CredReuseRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/cred_reuse",
             json={"username": request.username, "password": request.password,
                   "hosts": request.hosts, "service": request.service, "port": request.port},
@@ -619,7 +625,7 @@ class PivotRequest(BaseModel):
 @app.post("/pivot", dependencies=[Depends(require_key)])
 def pivot(request: PivotRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/pivot",
             json={"session_id": request.session_id, "subnet": request.subnet},
             timeout=280,
@@ -653,7 +659,7 @@ class KerberoastRequest(BaseModel):
 @app.post("/kerberoast", dependencies=[Depends(require_key)])
 def kerberoast_ep(request: KerberoastRequest):
     try:
-        response = requests.post(
+        response = _agent.post(
             f"{KALI_AGENT_URL}/kerberoast",
             json={"dc_ip": request.dc_ip, "domain": request.domain,
                   "username": request.username, "password": request.password},

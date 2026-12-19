@@ -6,6 +6,11 @@ load_dotenv()
 # --- Network ---
 KALI_AGENT_URL = os.getenv("KALI_AGENT_URL", "http://localhost:8001")
 PENTIVO_KEY = os.getenv("PENTIVO_KEY", "change-me")
+# Shared secret between the backend and the Kali agent. The agent executes
+# Metasploit, so it must never be reachable without this key. Defaults to
+# PENTIVO_KEY so a single key works out of the box; set a separate AGENT_KEY
+# in the agent's and backend's .env to split them.
+AGENT_KEY = os.getenv("AGENT_KEY", "") or PENTIVO_KEY
 ALLOWED_NETWORK_CIDR = os.getenv("ALLOWED_NETWORK_CIDR", "192.168.243.0/24")
 
 # --- AI Service ---

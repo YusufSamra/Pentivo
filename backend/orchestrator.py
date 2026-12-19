@@ -1,6 +1,10 @@
 import requests
 from backend.logger_config import get_logger
-from backend.config import KALI_AGENT_URL, backend_timeout_for
+from backend.config import KALI_AGENT_URL, backend_timeout_for, AGENT_KEY
+
+# Authenticated session — the agent refuses calls without the shared key.
+_agent = requests.Session()
+_agent.headers.update({"X-Pentivo-Key": AGENT_KEY})
 
 
 logger = get_logger("orchestrator")
@@ -19,7 +23,7 @@ def run_recon_pipeline(target_range: str) -> dict:
         scan_target = target_range
         if "/" in target_range:
             logger.info(f"Network range given — discovering live hosts in {target_range}...")
-            disc_res = requests.post(
+            disc_res = _agent.post(
                 f"{KALI_AGENT_URL}/discover",
                 json={"target_range": target_range},
                 timeout=300
@@ -39,7 +43,7 @@ def run_recon_pipeline(target_range: str) -> dict:
             scan_target = ",".join(hosts)
             logger.info(f"Discovered {len(hosts)} live hosts: {scan_target}")
 
-        enum_res = requests.post(
+        enum_res = _agent.post(
             f"{KALI_AGENT_URL}/enumerate",
             json={"host_range": scan_target},
             timeout=backend_timeout_for(scan_target)
