@@ -1,12 +1,12 @@
 import logging
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 LOG_DIR = Path(__file__).parent.parent / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 
-LOG_FILE = LOG_DIR / f"pentivo_{datetime.utcnow().strftime('%Y%m%d')}.log"
+LOG_FILE = LOG_DIR / f"pentivo_{datetime.now(timezone.utc).strftime('%Y%m%d')}.log"
 
 
 def get_logger(name: str) -> logging.Logger:

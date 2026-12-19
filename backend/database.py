@@ -1,7 +1,7 @@
 import sqlite3
 import json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 DB_PATH = Path(__file__).parent.parent / "pentivo.db"
 
@@ -77,7 +77,7 @@ def create_scan_session(target_range: str) -> int:
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO scan_sessions (target_range, started_at, status) VALUES (?, ?, ?)",
-        (target_range, datetime.utcnow().isoformat(), "running")
+        (target_range, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), "running")
     )
     session_id = cursor.lastrowid
     conn.commit()
@@ -140,7 +140,7 @@ def save_execution(session_id: int, host: str, cve_id: str, module: str,
         host,
         cve_id,
         module,
-        datetime.utcnow().isoformat(),
+        datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         1 if result.get("success") else 0,
         1 if result.get("session_created") else 0,
         analysis.get("current_user"),
